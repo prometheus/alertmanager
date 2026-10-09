@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/version"
@@ -118,7 +119,6 @@ func TruncateInRunes(s string, n int) (string, bool) {
 
 // TruncateInBytes truncates a string to fit the given size in Bytes.
 func TruncateInBytes(s string, n int) (string, bool) {
-	// First, measure the string the w/o a to-rune conversion.
 	if len(s) <= n {
 		return s, false
 	}
@@ -133,20 +133,12 @@ func TruncateInBytes(s string, n int) (string, bool) {
 		}
 	}
 
-	// Now, to ensure we don't butcher the string we need to remove using runes.
-	r := []rune(s)
-	truncationTarget := n - 3
-
-	// A string holding multi-byte characters has fewer runes than bytes, so
-	// truncationTarget can exceed the number of runes available. Start from
-	// the whole rune slice in that case; the loop below still trims it down to
-	// truncationTarget bytes.
-	truncatedRunes := r[:min(truncationTarget, len(r))]
-	for len(string(truncatedRunes)) > truncationTarget {
-		truncatedRunes = r[:len(truncatedRunes)-1]
+	end := n - len(truncationMarker)
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
 	}
 
-	return string(truncatedRunes) + truncationMarker, true
+	return s[:end] + truncationMarker, true
 }
 
 // TmplText is using monadic error handling in order to make string templating
