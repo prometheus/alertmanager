@@ -37,6 +37,7 @@ const (
 	keyNow
 	keyMuteTimeIntervals
 	keyActiveTimeIntervals
+	keyAggregationID
 	keyNflogStore
 	keyNotificationReason
 	keyMutedAlerts
@@ -94,6 +95,11 @@ func WithMuteTimeIntervals(ctx context.Context, mt []string) context.Context {
 // WithActiveTimeIntervals populates a context with a slice of active time names.
 func WithActiveTimeIntervals(ctx context.Context, at []string) context.Context {
 	return context.WithValue(ctx, keyActiveTimeIntervals, at)
+}
+
+// WithAggregationID stores the group's aggregation ID in the context.
+func WithAggregationID(ctx context.Context, aggregationID string) context.Context {
+	return context.WithValue(ctx, keyAggregationID, aggregationID)
 }
 
 // WithNotificationReason populates a context with a NotifyReason.
@@ -168,6 +174,13 @@ func MuteTimeIntervalNames(ctx context.Context) ([]string, bool) {
 // second argument is false.
 func ActiveTimeIntervalNames(ctx context.Context) ([]string, bool) {
 	v, ok := ctx.Value(keyActiveTimeIntervals).([]string)
+	return v, ok
+}
+
+// AggregationID returns the group's aggregation ID from the context. Iff none
+// exists, the second return value is false.
+func AggregationID(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(keyAggregationID).(string)
 	return v, ok
 }
 
