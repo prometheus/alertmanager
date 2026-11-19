@@ -65,6 +65,12 @@ message AlertGroupInfo {
   string receiver_name = 4;
   repeated Matcher matchers = 5;
   string group_uuid = 6;
+  // Identifier of the aggregation the group belongs to. Together with
+  // group_labels it identifies the group, unless routes with the same
+  // matchers and receiver differ only in their timings, time intervals or
+  // labels. It is the same on all the members of a cluster with the same
+  // configuration, unlike group_uuid.
+  string aggregation = 7;
 }
 
 // AlertCreatedEvent is emitted when a new alert is inserted.

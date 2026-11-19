@@ -1136,7 +1136,7 @@ func (ag *aggrGroup) alertGroupInfo() eventrecorder.AlertGroup {
 		id = u.String()
 	}
 	info := eventrecorder.NewAlertGroup(
-		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, ag.matchers, id,
+		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, ag.matchers, id, ag.aggregation.ID,
 	)
 	if ag.groupInfo.CompareAndSwap(nil, &info) {
 		return info
