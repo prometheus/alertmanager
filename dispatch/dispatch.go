@@ -821,6 +821,8 @@ func (ag *aggrGroup) renderRouteLabels(alerts ...*alert.Alert) model.LabelSet {
 
 	// The notification reason is not available to route labels and is passed as ReasonUnknown.
 	data := ag.tmpl.Data(ag.opts.Receiver, ag.labels.LabelSet, ag.opts.Labels, notify.ReasonUnknown.String(), alerts...)
+	data.GroupKey = ag.groupKey
+	data.Aggregation = ag.aggregation.ID
 
 	logger := ag.logger.With("data", data)
 

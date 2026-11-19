@@ -283,12 +283,17 @@ func TestGetTemplateDataWithRouteLabels(t *testing.T) {
 		"team": "ops",
 		"desc": "value is {{ $value }}",
 	})
+	ctx = WithAggregationID(ctx, "aggregation-1")
 
 	data := GetTemplateData(ctx, tmpl, nil, promslog.NewNopLogger())
 
 	require.Equal(t, "test-key", data.GroupKey)
 	require.Equal(t, "ops", data.RouteLabels["team"])
 	require.Equal(t, "value is {{ $value }}", data.RouteLabels["desc"])
+	require.Equal(t, "aggregation-1", data.Aggregation)
+	aggregation, err := tmpl.ExecuteTextString(`{{ .Aggregation }}`, data)
+	require.NoError(t, err)
+	require.Equal(t, "aggregation-1", aggregation)
 
 	// The routeLabels template function returns the values verbatim.
 	got, err := tmpl.ExecuteTextString(`{{ routeLabels "team" }}|{{ routeLabels "desc" }}`, data)

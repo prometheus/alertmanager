@@ -538,6 +538,12 @@ type Data struct {
 	CommonAnnotations KV `json:"commonAnnotations"`
 	RouteLabels       KV `json:"routeLabels"`
 
+	// Aggregation identifies the aggregation the group belongs to. With
+	// GroupLabels, it identifies the group, unless routes with the same
+	// matchers and receiver differ only in their timings, time intervals or
+	// labels.
+	Aggregation string `json:"aggregation"`
+
 	ExternalURL string `json:"externalURL"`
 
 	// routeLabelsRendered: if true, routeLabels returns RouteLabels values

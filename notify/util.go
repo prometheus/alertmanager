@@ -218,11 +218,9 @@ func GetTemplateData(ctx context.Context, tmpl *template.Template, alerts []*ale
 		notificationReason = ReasonUnknown
 	}
 	data := tmpl.Data(recv, groupLabels, routeLabels, notificationReason.String(), alerts...)
-	// Group key is optional for some callers (e.g. tests); populate when present
-	// so templates and webhook-style consumers can access .GroupKey.
-	if groupKey, ok := GroupKey(ctx); ok {
-		data.GroupKey = groupKey
-	}
+	// Group key and aggregation ID are optional for some callers (e.g. tests).
+	data.GroupKey, _ = GroupKey(ctx)
+	data.Aggregation, _ = AggregationID(ctx)
 	// Route labels are pre-rendered by the dispatcher; don't execute them again.
 	template.MarkRouteLabelsRendered(data)
 	return data

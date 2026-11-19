@@ -2249,3 +2249,23 @@ func BenchmarkAlertGroupInfo(b *testing.B) {
 		}
 	})
 }
+
+// TestGroupKeyInRouteLabels checks that route label templates see the group
+// key, as notification templates do.
+func TestGroupKeyInRouteLabels(t *testing.T) {
+	t.Parallel()
+	tree := NewRoute(&config.Route{
+		Receiver: "r",
+		GroupBy:  []model.LabelName{"alertname"},
+		Labels:   model.LabelSet{"key": "{{ .GroupKey }}", "aggregation": "{{ .Aggregation }}"},
+	}, nil)
+	tmpl, err := template.FromGlobs(nil)
+	require.NoError(t, err)
+	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
+	ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "A"}), newSlot(tree), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+	t.Cleanup(func() { ag.cancel(); ag.next.Stop() })
+
+	got := ag.renderRouteLabels(alert.New(model.Alert{Labels: model.LabelSet{"alertname": "A"}}, time.Time{}, false))
+	require.Equal(t, `{}:{alertname="A"}`, string(got["key"]))
+	require.Equal(t, tree.Aggregation.ID, string(got["aggregation"]))
+}
