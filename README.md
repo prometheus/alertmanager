@@ -339,6 +339,53 @@ $ amtool config routes --alertmanager.url=http://localhost:9093
 $ amtool config routes test --config.file=doc/examples/simple.yml --tree --verify.receivers=team-X-pager service=database owner=team-X
 ```
 
+### Test receivers
+
+`amtool test-receivers` sends a test notification to the receivers of a
+configuration file, so you can check that an integration is set up correctly
+and that your templates render as expected without waiting for a real alert
+to fire. It supports every integration that Alertmanager supports.
+
+The notifications are sent directly from the machine running `amtool`, not
+through a running Alertmanager, so that machine needs network access to the
+integrations. The command exits with code 1 if any integration fails.
+
+```
+# Send a test notification to every receiver
+$ amtool test-receivers alertmanager.yml
+Checking alertmanager config 'alertmanager.yml'...
+Testing 2 receivers...
+
+Successfully notified 2/3 integrations at 2026-11-28 23:00:28:
+   2/2 - 'team-X'
+     - msteamsv2 - ok
+     - rocketchat - ok
+   0/1 - 'team-Y'
+     - webhook - failed: unexpected status code 500
+amtool: error: one or more receivers failed the test
+
+# Only test some receivers
+$ amtool test-receivers --receiver=team-X alertmanager.yml
+```
+
+The test alert has the labels `alertname="TestAlert"` and
+`instance="Alertmanager"` and a `summary` annotation. Use `--alert.file` to add
+or override labels and annotations, for example to exercise templates that
+depend on them:
+
+```
+$ cat alert.yml
+labels:
+  severity: critical
+annotations:
+  summary: Disk is almost full
+
+$ amtool test-receivers --alert.file=alert.yml alertmanager.yml
+```
+
+Links in the notifications point to `--alertmanager.url` when it is set, and
+to `https://example.com` otherwise.
+
 ## High Availability
 
 Alertmanager's high availability is in production use at many companies and is enabled by default.
