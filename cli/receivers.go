@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/common/promslog"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/config"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/notify/discord"
@@ -41,7 +42,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/webhook"
 	"github.com/prometheus/alertmanager/notify/wechat"
 	"github.com/prometheus/alertmanager/template"
-	"github.com/prometheus/alertmanager/types"
 )
 
 const (
@@ -61,7 +61,7 @@ type TestReceiversAlertParams struct {
 }
 
 type TestReceiversResult struct {
-	Alert     types.Alert
+	Alert     *alert.Alert
 	Receivers []TestReceiverResult
 	NotifedAt time.Time
 }
@@ -102,7 +102,7 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 		Error       error
 	}
 
-	newTestReceiversResult := func(alert types.Alert, results []result, notifiedAt time.Time) *TestReceiversResult {
+	newTestReceiversResult := func(a *alert.Alert, results []result, notifiedAt time.Time) *TestReceiversResult {
 		m := make(map[string]TestReceiverResult)
 		for _, receiver := range c.Receivers {
 			// set up the result for this receiver
@@ -125,7 +125,7 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 			m[result.Receiver.Name] = tmp
 		}
 		v := new(TestReceiversResult)
-		v.Alert = alert
+		v.Alert = a
 		v.Receivers = make([]TestReceiverResult, 0, len(c.Receivers))
 		v.NotifedAt = notifiedAt
 		for _, result := range m {
@@ -188,7 +188,8 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 					Receiver:    job.Receiver,
 					Integration: job.Integration,
 				}
-				if _, err := job.Integration.Notify(notify.WithReceiverName(ctx, job.Receiver.Name), &testAlert); err != nil {
+				verdict := job.Integration.Notify(notify.WithReceiverName(ctx, job.Receiver.Name), testAlert)
+				if err := verdict.Err(); err != nil {
 					v.Error = err
 				}
 				resultCh <- v
@@ -207,37 +208,28 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 	return newTestReceiversResult(testAlert, append(invalid, results...), now), nil
 }
 
-func newTestAlert(c TestReceiversParams, startsAt, updatedAt time.Time) types.Alert {
-	var (
-		defaultAnnotations = model.LabelSet{
-			"summary":          "Notification test",
-			"__value_string__": "[ metric='foo' labels={instance=bar} value=10 ]",
-		}
-		defaultLabels = model.LabelSet{
-			"alertname": "TestAlert",
-			"instance":  "Alertmanager",
-		}
-	)
-
-	alert := types.Alert{
-		Alert: model.Alert{
-			Labels:      defaultLabels,
-			Annotations: defaultAnnotations,
-			StartsAt:    startsAt,
-		},
-		UpdatedAt: updatedAt,
+func newTestAlert(c TestReceiversParams, startsAt, updatedAt time.Time) *alert.Alert {
+	annotations := model.LabelSet{
+		"summary":          "Notification test",
+		"__value_string__": "[ metric='foo' labels={instance=bar} value=10 ]",
+	}
+	labels := model.LabelSet{
+		"alertname": "TestAlert",
+		"instance":  "Alertmanager",
 	}
 
 	if c.Alert != nil {
-		if c.Alert.Annotations != nil {
-			maps.Copy(alert.Annotations, c.Alert.Annotations)
-		}
-		if c.Alert.Labels != nil {
-			maps.Copy(alert.Labels, c.Alert.Labels)
-		}
+		maps.Copy(annotations, c.Alert.Annotations)
+		maps.Copy(labels, c.Alert.Labels)
 	}
 
-	return alert
+	// The labels must be final before the alert is constructed, as alert.New
+	// computes the fingerprint from them.
+	return alert.New(model.Alert{
+		Labels:      labels,
+		Annotations: annotations,
+		StartsAt:    startsAt,
+	}, updatedAt, false)
 }
 
 type ReceiverIntegration struct {
