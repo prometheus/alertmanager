@@ -73,6 +73,9 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 	ctx = notify.WithGroupKey(ctx, testAlert.Labels.String()+now.String())
 	// we must set group labels to avoid issues with templating
 	ctx = notify.WithGroupLabels(ctx, testAlert.Labels)
+	// a test alert is always the first notification of its (unique) group
+	ctx = notify.WithNotificationReason(ctx, notify.ReasonFirstNotification)
+	ctx = notify.WithNow(ctx, now)
 
 	logger := promslog.New(&promslog.Config{})
 
