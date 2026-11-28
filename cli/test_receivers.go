@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/alecthomas/kingpin/v2"
 
@@ -26,11 +28,21 @@ import (
 type testReceiversCmd struct {
 	configFile string
 	alertFile  string
+	receivers  []string
 }
 
 const testReceiversHelp = `Test alertmanager receivers
 
-Send test notifications to every receiver for an alertmanager config file.
+Send a test notification to every receiver in an alertmanager config file,
+or only to the receivers selected with --receiver.
+
+The notifications are sent from the machine running amtool, not from
+Alertmanager. The command exits with a non-zero status if any integration
+could not be built or notified.
+
+	amtool test-receivers alertmanager.yml
+	amtool test-receivers --receiver=team-X --receiver=team-Y alertmanager.yml
+	amtool test-receivers --alert.file=alert.yml alertmanager.yml
 `
 
 var (
@@ -39,6 +51,8 @@ var (
 	ErrInvalidAlertFile  = errors.New("invalid alert config file")
 	ErrInvalidTemplate   = errors.New("failed to parse templates")
 	ErrInternal          = errors.New("internal error parsing mock url")
+	ErrUnknownReceiver   = errors.New("unknown receiver")
+	ErrTestFailed        = errors.New("one or more receivers failed the test")
 )
 
 func configureTestReceiversCmd(app *kingpin.Application) {
@@ -48,6 +62,7 @@ func configureTestReceiversCmd(app *kingpin.Application) {
 	)
 	testCmd.Arg("config.file", "Config file to be tested.").ExistingFileVar(&t.configFile)
 	testCmd.Flag("alert.file", "Mock alert file with annotations and labels to add to test alert.").ExistingFileVar(&t.alertFile)
+	testCmd.Flag("receiver", "Name of a receiver to test. Can be repeated. Defaults to all receivers.").StringsVar(&t.receivers)
 	testCmd.Action(execWithTimeout(t.testReceivers))
 }
 
@@ -68,8 +83,13 @@ func (t *testReceiversCmd) testReceivers(ctx context.Context, _ *kingpin.ParseCo
 			return err
 		}
 
+		receivers, err := selectReceivers(cfg.Receivers, t.receivers)
+		if err != nil {
+			return err
+		}
+
 		c := TestReceiversParams{
-			Receivers: cfg.Receivers,
+			Receivers: receivers,
 		}
 
 		if t.alertFile != "" {
@@ -80,23 +100,61 @@ func (t *testReceiversCmd) testReceivers(ctx context.Context, _ *kingpin.ParseCo
 			c.Alert = alert
 		}
 
-		fmt.Printf("Testing %d receivers...\n", len(cfg.Receivers))
+		fmt.Printf("Testing %d receivers...\n", len(receivers))
 		result, err := TestReceivers(ctx, c, tmpl)
 		if err != nil {
 			return err
 		}
-		printTestReceiversResults(result)
+		if !printTestReceiversResults(result) {
+			return ErrTestFailed
+		}
 	}
 
 	return nil
 }
 
-func printTestReceiversResults(result *TestReceiversResult) {
-	successful := 0
+// selectReceivers returns the receivers whose names are in names, in the
+// order they appear in the configuration. All receivers are returned when
+// names is empty.
+func selectReceivers(receivers []config.Receiver, names []string) ([]config.Receiver, error) {
+	if len(names) == 0 {
+		return receivers, nil
+	}
+
+	wanted := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		wanted[name] = struct{}{}
+	}
+
+	selected := make([]config.Receiver, 0, len(names))
+	for _, rcv := range receivers {
+		if _, ok := wanted[rcv.Name]; ok {
+			selected = append(selected, rcv)
+			delete(wanted, rcv.Name)
+		}
+	}
+
+	if len(wanted) > 0 {
+		missing := make([]string, 0, len(wanted))
+		for name := range wanted {
+			missing = append(missing, name)
+		}
+		slices.Sort(missing)
+		return nil, fmt.Errorf("%w: %s", ErrUnknownReceiver, strings.Join(missing, ", "))
+	}
+
+	return selected, nil
+}
+
+// printTestReceiversResults prints the result of the test and reports
+// whether every integration was notified successfully.
+func printTestReceiversResults(result *TestReceiversResult) bool {
+	successful, total := 0, 0
 	successfulCounts := make(map[string]int)
 	for _, rcv := range result.Receivers {
 		successfulCounts[rcv.Name] = 0
 		for _, cfg := range rcv.ConfigResults {
+			total++
 			if cfg.Error == nil {
 				successful++
 				successfulCounts[rcv.Name]++
@@ -104,7 +162,7 @@ func printTestReceiversResults(result *TestReceiversResult) {
 		}
 	}
 
-	fmt.Printf("\nSuccessfully notified %d/%d receivers at %v:\n", successful, len(result.Receivers), result.NotifedAt.Format("2006-01-02 15:04:05"))
+	fmt.Printf("\nSuccessfully notified %d/%d integrations at %v:\n", successful, total, result.NotifedAt.Format("2006-01-02 15:04:05"))
 
 	for _, rcv := range result.Receivers {
 		fmt.Printf("   %d/%d - '%s'\n", successfulCounts[rcv.Name], len(rcv.ConfigResults), rcv.Name)
@@ -116,4 +174,6 @@ func printTestReceiversResults(result *TestReceiversResult) {
 			}
 		}
 	}
+
+	return successful == total
 }
