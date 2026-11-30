@@ -30,6 +30,7 @@ import (
 
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/notify/email"
+	"github.com/prometheus/alertmanager/template"
 )
 
 func TestLoadEmptyString(t *testing.T) {
@@ -1689,6 +1690,77 @@ func TestNilRegexp(t *testing.T) {
 			_, err = LoadFile(tc.file)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.errMsg)
+		})
+	}
+}
+
+func TestLoadWebhookURLTemplate(t *testing.T) {
+	t.Parallel()
+
+	const configYAML = `
+route:
+  receiver: webhook
+receivers:
+- name: webhook
+  webhook_configs:
+  - url: '%s'
+`
+	for _, tc := range []struct {
+		name    string
+		url     string
+		wantURL string
+		wantErr string
+	}{
+		{
+			name:    "alertmanager_function",
+			url:     `https://example.com/{{ .CommonLabels.namespace | toUpper }}`,
+			wantURL: "https://example.com/PROD",
+		},
+		{
+			name:    "go_builtin",
+			url:     `https://example.com/{{ index .CommonLabels "namespace" }}`,
+			wantURL: "https://example.com/prod",
+		},
+		{
+			name:    "literal_url",
+			url:     "https://example.com/hooks/prod?source=alerts",
+			wantURL: "https://example.com/hooks/prod?source=alerts",
+		},
+		{
+			name:    "malformed_template",
+			url:     `https://example.com/{{ .CommonLabels.namespace`,
+			wantErr: "invalid template syntax",
+		},
+		{
+			name:    "unknown_function",
+			url:     `https://example.com/{{ unknownFunction }}`,
+			wantErr: `function "unknownFunction" not defined`,
+		},
+		{
+			name:    "invalid_literal_url",
+			url:     "ftp://example.com/prod",
+			wantErr: "unsupported scheme",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := Load(fmt.Sprintf(configYAML, tc.url))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, cfg.Receivers, 1)
+			require.Len(t, cfg.Receivers[0].WebhookConfigs, 1)
+			url := string(cfg.Receivers[0].WebhookConfigs[0].URL)
+			require.Equal(t, tc.url, url)
+
+			tmpl, err := template.FromGlobs(cfg.Templates)
+			require.NoError(t, err)
+			got, err := tmpl.ExecuteTextString(url, &template.Data{CommonLabels: template.KV{"namespace": "prod"}})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantURL, got)
 		})
 	}
 }
