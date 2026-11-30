@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
@@ -62,6 +63,14 @@ func TestValidateAndTruncateMessage(t *testing.T) {
 	invalidUtf8String := "\xc3\x28"
 	_, _, err = validateAndTruncateMessage(invalidUtf8String, 100)
 	require.Error(t, err)
+
+	// The limit falls in the middle of the 3-byte "€", which must not be
+	// split into an invalid UTF-8 sequence.
+	truncatedMessage, isTruncated, err = validateAndTruncateMessage("ab€cd", 4)
+	require.True(t, isTruncated)
+	require.NoError(t, err)
+	require.Equal(t, "ab", truncatedMessage)
+	require.True(t, utf8.ValidString(truncatedMessage))
 }
 
 func TestNotifyWithInvalidTemplate(t *testing.T) {
