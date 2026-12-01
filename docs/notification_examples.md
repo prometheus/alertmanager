@@ -120,7 +120,7 @@ Create a file under `/etc/alertmanager/templates/silence.tmpl` and create a temp
 {{- end }}
 ```
 
-The matchers come from the labels that all grouped alerts share. A silence with these matchers also mutes every other alert that has those label values, so review the matchers before you create the silence.
+The matchers come from the labels that all grouped alerts share. A silence with these matchers also mutes every other alert that has those label values, so review the matchers before you create the silence. If the grouped alerts share no labels, the form opens without matchers and you have to add them yourself.
 
 Load the file with `templates` and use the template in a receiver:
 
@@ -130,6 +130,7 @@ global:
 
 route:
   receiver: 'slack-notifications'
+  group_by: [alertname]
 
 receivers:
 - name: 'slack-notifications'
