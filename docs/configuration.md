@@ -216,8 +216,9 @@ the same group key whenever their group labels match. If their receiver and all
 their other options are equal too, they share their alert groups, and an alert
 matched by both is grouped once. Otherwise the groups share notification log
 entries if the receiver is the same, so a notification sent for one of them can
-suppress the same notification for the other: merge such routes, or define a
-second receiver for the same destination.
+suppress the same notification for the other. Alertmanager and
+`amtool check-config` warn about such routes: merge them, or define a second
+receiver for the same destination.
 
 See [Alertmanager concepts](https://prometheus.io/docs/alerting/alertmanager/#grouping) for more information on grouping.
 
@@ -484,7 +485,9 @@ Inclusive on both ends.
 
 `month_range`: A list of calendar months identified by a case-insensitive name (e.g. 'January') or by number,
 where January = 1. Ranges are also accepted. For example, `['1:3', 'may:august', 'december']`.
-Inclusive on both ends.
+Inclusive on both ends. The range may also wrap around the end of the year, e.g. `november:february`
+covers November, December, January, and February. Like the other fields, it is matched against the
+month alone, so together with `years: ['2026']` it covers January, February, November, and December of 2026.
 
 `year_range`: A numerical list of years. Ranges are accepted. For example, `['2020:2022', '2030']`.
 Inclusive on both ends.
@@ -1901,6 +1904,28 @@ attributes:
 # The name of the AWS service to sign requests for.
 # If not specified, the default value is `sns`.
 [ service_name: <string> ]
+# AWS STS RoleSessionName used when assuming a role.
+# Can only be used with role_arn. Must match the AWS constraint: 2-64 characters
+# consisting of word characters and +=,.@-
+# Provides stable session identifiers in CloudTrail for audit tracing when
+# Alertmanager assumes a shared IAM role.
+[ session_name: <string> ]
+
+# AWS STS session tags used when assuming a role.
+# Can only be used with role_arn. Tag keys must be non-empty and ≤ 128 characters.
+# Tag values must be ≤ 256 characters. Maximum of 50 tags (AWS STS limit).
+# Tags with the reserved "aws:" prefix are not allowed.
+# Both keys and values must match: [\p{L}\p{Z}\p{N}_.:/=+-@]+
+# Tag keys are case-insensitive in AWS; keys that differ only by case (e.g.
+# "team" and "Team") are rejected.
+#
+# Session tags propagate to supported AWS services from the assumed role and
+# can be used in IAM trust-policy conditions (sts:TagSession condition keys).
+#
+# Requires both sts:AssumeRole and sts:TagSession permissions in the IAM policy
+# of the calling principal and in the trust policy of the assumed role.
+tags:
+  [ <string>: <string> ... ]
 ```
 
 ### `<telegram_config>`
