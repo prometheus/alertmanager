@@ -105,7 +105,7 @@ This example is explained in further detail in this [blogpost](https://prometheu
 
 ## Linking to a prefilled silence form
 
-A notification template can link to the new silence form with the matchers already filled in. `urlquery` encodes a space as `+`, but the web UI reads `+` in the `filter` parameter as a literal plus sign, so replace it with `%20`. A literal `+` in a value is encoded as `%2B` and is not affected. `printf "%s=%q"` quotes and escapes the value before the whole matcher is encoded.
+A notification template can link to the new silence form with the matchers already filled in. `urlquery` encodes a space as `+`, but the web UI reads `+` in the `filter` parameter as a literal plus sign, so replace it with `%20`. A literal `+` in a value is encoded as `%2B` and is not affected. `toJson` quotes and escapes the value as a JSON string, which is what the web UI expects, before the whole matcher is encoded.
 
 Create a file under `/etc/alertmanager/templates/silence.tmpl` and create a template in it named "silence.url":
 
@@ -114,7 +114,7 @@ Create a file under `/etc/alertmanager/templates/silence.tmpl` and create a temp
 {{ .ExternalURL }}/#/silences/new?filter=%7B
 {{- range $i, $label := .CommonLabels.SortedPairs -}}
 {{- if $i }}%2C{{ end -}}
-{{- printf "%s=%q" $label.Name $label.Value | urlquery | reReplaceAll "[+]" "%20" -}}
+{{- printf "%s=%s" $label.Name (toJson $label.Value) | urlquery | reReplaceAll "[+]" "%20" -}}
 {{- end -}}
 %7D
 {{- end }}
