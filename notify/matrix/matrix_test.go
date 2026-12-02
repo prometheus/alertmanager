@@ -169,6 +169,26 @@ func TestMatrixRetriesReuseTheTransactionID(t *testing.T) {
 	require.Equal(t, events[0].path, events[1].path)
 }
 
+func TestMatrixRetriesOfATimeDependentMessageReuseTheTransactionID(t *testing.T) {
+	t.Parallel()
+	u, sent := homeserver(t, http.StatusOK, `{"event_id":"$event"}`)
+	n := newNotifier(t, &MatrixConfig{
+		HomeserverURL: &amcommoncfg.URL{URL: u},
+		AccessToken:   "secret",
+		Message:       `{{ (now).UnixNano }}`,
+	})
+
+	now := time.Now()
+	for range 2 {
+		require.NoError(t, notifyAt(t, n, now).Err())
+	}
+
+	events := sent()
+	require.Len(t, events, 2)
+	require.NotEqual(t, events[0].content["body"], events[1].content["body"])
+	require.Equal(t, events[0].path, events[1].path)
+}
+
 func TestMatrixKeepsTheEncodedContentWithinTheLimit(t *testing.T) {
 	t.Parallel()
 	u, sent := homeserver(t, http.StatusOK, `{"event_id":"$event"}`)

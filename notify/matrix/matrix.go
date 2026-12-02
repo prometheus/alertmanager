@@ -136,7 +136,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	// again, and differs between notifications, which a homeserver would
 	// otherwise drop as duplicates.
 	now, _ := notify.Now(ctx)
-	txnID := newTxnID(key, now, roomID, msg)
+	txnID := n.txnID(key, now, roomID)
 
 	payload, err := encodeContent(msg, logger)
 	if err != nil {
@@ -222,10 +222,12 @@ func encodeContent(msg message, logger *slog.Logger) (*bytes.Buffer, error) {
 	}
 }
 
-// newTxnID derives the transaction id from what identifies a notification.
-func newTxnID(key notify.Key, now time.Time, roomID string, msg message) string {
+// txnID derives the transaction id from what identifies a notification. It
+// hashes the message templates instead of the rendered messages, which can
+// differ between retries, e.g. with {{ now }}.
+func (n *Notifier) txnID(key notify.Key, now time.Time, roomID string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s\x00%s", key, now.UnixNano(), roomID, msg.Body, msg.FormattedBody)
+	fmt.Fprintf(h, "%s\x00%d\x00%s\x00%s\x00%s\x00%s", key, now.UnixNano(), roomID, n.conf.MsgType, n.conf.Message, n.conf.HTMLMessage)
 	return "alertmanager-" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
