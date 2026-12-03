@@ -15,6 +15,8 @@ package inhibit
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,7 +27,7 @@ import (
 
 // cache contains the runtime state of the inhibit rule.
 type cache struct {
-	equal map[model.LabelName]struct{}
+	equalNames []model.LabelName // The equal label names of the rule, sorted.
 
 	mtx sync.RWMutex
 	// alerts is the map of alerts that match the source matchers of the inhibit rule.
@@ -37,19 +39,16 @@ type cache struct {
 
 func newCache(equal map[model.LabelName]struct{}) *cache {
 	return &cache{
-		equal:  equal,
-		alerts: make(map[model.Fingerprint]*alert.Alert),
-		index:  make(map[model.Fingerprint]model.FingerprintSet),
+		equalNames: slices.Sorted(maps.Keys(equal)),
+		alerts:     make(map[model.Fingerprint]*alert.Alert),
+		index:      make(map[model.Fingerprint]model.FingerprintSet),
 	}
 }
 
-// fingerprintEquals returns the fingerprint of the equal labels of the given label set.
+// fingerprintEquals returns the fingerprint of the equal labels present in
+// the given label set.
 func (c *cache) fingerprintEquals(lset model.LabelSet) model.Fingerprint {
-	equalSet := make(model.LabelSet, len(c.equal))
-	for n := range c.equal {
-		equalSet[n] = lset[n]
-	}
-	return equalSet.Fingerprint()
+	return lset.FingerprintForLabels(c.equalNames...)
 }
 
 // set adds or replaces the given source alert.

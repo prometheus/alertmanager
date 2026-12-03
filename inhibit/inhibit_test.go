@@ -646,6 +646,19 @@ func TestInhibitRule_fingerprintEquals(t *testing.T) {
 		"service": "api",
 	}
 	require.NotEqual(t, fp, c.fingerprintEquals(lset3))
+
+	// A missing equal label differs from a present one, and matches another
+	// label set missing it.
+	lset4 := model.LabelSet{
+		"cluster":  "prod",
+		"instance": "host1",
+	}
+	require.NotEqual(t, fp, c.fingerprintEquals(lset4))
+	lset5 := model.LabelSet{
+		"cluster":  "prod",
+		"instance": "host2",
+	}
+	require.Equal(t, c.fingerprintEquals(lset4), c.fingerprintEquals(lset5))
 }
 
 func TestInhibitRuleIndexSurvivesGC(t *testing.T) {
