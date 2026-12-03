@@ -33,6 +33,7 @@ import (
 
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/eventrecorder"
+	"github.com/prometheus/alertmanager/labelset"
 	"github.com/prometheus/alertmanager/marker"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/pkg/labels"
@@ -115,6 +116,14 @@ type slot struct {
 
 	groups    sync.Map // map[model.Fingerprint]*aggrGroup
 	groupsLen atomic.Int64
+}
+
+// groupFingerprint returns the fingerprint of the group for the alert in this slot.
+func (s *slot) groupFingerprint(alrt *alert.Alert) model.Fingerprint {
+	if s.opts.GroupByAll {
+		return alrt.Fingerprint()
+	}
+	return alrt.Labels.FingerprintForLabels(s.groupByNames...)
 }
 
 // newSlot returns the slot of a route.
@@ -497,7 +506,7 @@ func (d *Dispatcher) Groups(ctx context.Context, routeFilter func(*Route) bool, 
 			// it may render templates on a cache miss, which is wasted work for
 			// groups filtered out above.
 			alertGroup := &AlertGroup{
-				Labels:      ag.labels,
+				Labels:      ag.labels.LabelSet,
 				RouteLabels: ag.RouteLabels(now),
 				Receiver:    receiver,
 				GroupKey:    ag.GroupKey(),
@@ -544,11 +553,7 @@ func (d *Dispatcher) groupAlert(ctx context.Context, alrt *alert.Alert, s *slot)
 	defer span.End()
 
 	now := time.Now()
-	// The fingerprint of getGroupLabels(alrt, &s.opts), built only on a miss.
-	fp := alrt.Fingerprint()
-	if !s.opts.GroupByAll {
-		fp = alrt.Labels.FingerprintForLabels(s.groupByNames...)
-	}
+	fp := s.groupFingerprint(alrt)
 
 	el, loaded := s.groups.Load(fp)
 	if loaded {
@@ -576,7 +581,7 @@ func (d *Dispatcher) groupAlert(ctx context.Context, alrt *alert.Alert, s *slot)
 		return
 	}
 
-	ag := newAggrGroup(d.ctx, getGroupLabels(alrt, &s.opts), s, d.timeout, d.recorder, d.logger, d.tmpl)
+	ag := newAggrGroup(d.ctx, getGroupLabels(alrt, s, fp), s, d.timeout, d.recorder, d.logger, d.tmpl)
 	// Insert the 1st alert in the group before starting the group's run()
 	// function, to make sure that when the run() will be executed the 1st
 	// alert is already there.
@@ -673,26 +678,26 @@ func (d *Dispatcher) runAG(ag *aggrGroup) {
 	})
 }
 
-func getGroupLabels(alrt *alert.Alert, opts *RouteOpts) model.LabelSet {
-	capacity := len(opts.GroupBy)
-	if opts.GroupByAll {
-		capacity = len(alrt.Labels)
+// getGroupLabels returns a labelset.LabelSet for the group of the alrt inside slot s,
+// including a pre-calculated fingerprint.
+func getGroupLabels(alrt *alert.Alert, s *slot, fp model.Fingerprint) labelset.LabelSet {
+	if s.opts.GroupByAll {
+		return labelset.New(alrt.Labels, fp)
 	}
-	groupLabels := make(model.LabelSet, capacity)
-	for ln, lv := range alrt.Labels {
-		if _, ok := opts.GroupBy[ln]; ok || opts.GroupByAll {
+	groupLabels := make(model.LabelSet, len(s.groupByNames))
+	for _, ln := range s.groupByNames {
+		if lv, ok := alrt.Labels[ln]; ok {
 			groupLabels[ln] = lv
 		}
 	}
-
-	return groupLabels
+	return labelset.New(groupLabels, fp)
 }
 
 // aggrGroup aggregates alert fingerprints into groups to which a
 // common set of routing options applies.
 // It emits notifications in the specified intervals.
 type aggrGroup struct {
-	labels   model.LabelSet
+	labels   labelset.LabelSet
 	opts     *RouteOpts
 	logger   *slog.Logger
 	groupKey string
@@ -740,7 +745,7 @@ type renderedRouteLabels struct {
 // newAggrGroup returns a new aggregation group.
 func newAggrGroup(
 	ctx context.Context,
-	labels model.LabelSet,
+	labels labelset.LabelSet,
 	s *slot,
 	to func(time.Duration) time.Duration,
 	recorder eventrecorder.Recorder,
@@ -805,7 +810,7 @@ func (ag *aggrGroup) renderRouteLabels(alerts ...*alert.Alert) model.LabelSet {
 	renderedRouteLabels := make(model.LabelSet, len(ag.opts.Labels))
 
 	// The notification reason is not available to route labels and is passed as ReasonUnknown.
-	data := ag.tmpl.Data(ag.opts.Receiver, ag.labels, ag.opts.Labels, notify.ReasonUnknown.String(), alerts...)
+	data := ag.tmpl.Data(ag.opts.Receiver, ag.labels.LabelSet, ag.opts.Labels, notify.ReasonUnknown.String(), alerts...)
 
 	logger := ag.logger.With("data", data)
 
@@ -954,7 +959,7 @@ func (ag *aggrGroup) run(nf notifyFunc) {
 
 			// Populate context with information needed along the pipeline.
 			ctx = notify.WithGroupKey(ctx, ag.GroupKey())
-			ctx = notify.WithGroupLabels(ctx, ag.labels)
+			ctx = notify.WithGroupLabels(ctx, ag.labels.LabelSet)
 			ctx = notify.WithRouteLabels(ctx, ag.opts.Labels)
 			ctx = notify.WithReceiverName(ctx, ag.opts.Receiver)
 			ctx = notify.WithRepeatInterval(ctx, ag.opts.RepeatInterval)
@@ -1111,7 +1116,7 @@ func (ag *aggrGroup) recordResolvedEvents(resolved alert.AlertSlice) {
 
 func (ag *aggrGroup) alertGroupInfo() eventrecorder.AlertGroup {
 	return eventrecorder.NewAlertGroup(
-		ag.GroupKey(), ag.labels, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, nil, "",
+		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, nil, "",
 	)
 }
 
