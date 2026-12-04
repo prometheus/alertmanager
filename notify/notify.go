@@ -18,13 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"sync"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/prometheus/alertmanager/alert"
@@ -410,36 +407,3 @@ func utcNow() time.Time {
 }
 
 // Wrap a slice in a struct so we can store a pointer in sync.Pool.
-type hashBuffer struct {
-	buf []byte
-}
-
-var hashBuffers = sync.Pool{
-	New: func() any { return &hashBuffer{buf: make([]byte, 0, 1024)} },
-}
-
-func hashAlert(a *alert.Alert) uint64 {
-	const sep = '\xff'
-
-	hb := hashBuffers.Get().(*hashBuffer)
-	defer hashBuffers.Put(hb)
-	b := hb.buf[:0]
-
-	names := make(model.LabelNames, 0, len(a.Labels))
-
-	for ln := range a.Labels {
-		names = append(names, ln)
-	}
-	sort.Sort(names)
-
-	for _, ln := range names {
-		b = append(b, string(ln)...)
-		b = append(b, sep)
-		b = append(b, string(a.Labels[ln])...)
-		b = append(b, sep)
-	}
-
-	hash := xxhash.Sum64(b)
-
-	return hash
-}

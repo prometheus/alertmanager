@@ -159,7 +159,7 @@ func TestMuteStage_RecordsMutedAlerts(t *testing.T) {
 
 	mutedHashes, ok := MutedAlerts(ctx)
 	require.True(t, ok, "MutedAlerts should be in the context")
-	require.Equal(t, alertHashSet(hashAlert(muted)), mutedHashes)
+	require.Equal(t, alertHashSet(muted.NotificationHash()), mutedHashes)
 }
 
 // stubTimeMuter is a TimeMuter with a fixed answer.
@@ -223,7 +223,7 @@ func TestTimeStagesRecordMutedAlerts(t *testing.T) {
 			require.Empty(t, active)
 			mutedHashes, ok := MutedAlerts(ctx)
 			require.True(t, ok, "MutedAlerts should be in the context")
-			require.Equal(t, alertHashSet(hashAlert(muted)), mutedHashes)
+			require.Equal(t, alertHashSet(muted.NotificationHash()), mutedHashes)
 		})
 	}
 }
@@ -330,14 +330,14 @@ func TestPipelineBuilderTimeIntervalMuteReasons(t *testing.T) {
 						require.Empty(t, remaining)
 						require.Empty(t, notified)
 						if logged {
-							require.Equal(t, []uint64{hashAlert(a)}, notificationLog.qres[0].MutedAlerts)
+							require.Equal(t, []uint64{a.NotificationHash()}, notificationLog.qres[0].MutedAlerts)
 							require.Empty(t, notificationLog.qres[0].FiringAlerts)
 						}
 					} else {
 						require.Empty(t, mutedByActive)
 						require.Empty(t, mutedByMute)
 						require.Equal(t, []*alert.Alert{a}, notified)
-						require.Equal(t, []uint64{hashAlert(a)}, notificationLog.qres[0].FiringAlerts)
+						require.Equal(t, []uint64{a.NotificationHash()}, notificationLog.qres[0].FiringAlerts)
 						require.Empty(t, notificationLog.qres[0].MutedAlerts)
 					}
 				}
@@ -382,7 +382,7 @@ func TestDedup_MutedAlertVanishesFromNflog(t *testing.T) {
 	notified, reason, _ := p.flush(base, a, b)
 	require.Equal(t, ReasonFirstNotification, reason)
 	require.Equal(t, []*alert.Alert{a, b}, notified)
-	require.Equal(t, []uint64{hashAlert(a), hashAlert(b)}, p.entry.FiringAlerts)
+	require.Equal(t, []uint64{a.NotificationHash(), b.NotificationHash()}, p.entry.FiringAlerts)
 
 	// Mute a. Both alerts are still firing, so the group is notified about
 	// again once the repeat interval has elapsed, but for b only.
@@ -393,7 +393,7 @@ func TestDedup_MutedAlertVanishesFromNflog(t *testing.T) {
 	require.Equal(t, []*alert.Alert{b}, notified)
 
 	// a is now absent from the notification log despite still firing.
-	require.Equal(t, []uint64{hashAlert(b)}, p.entry.FiringAlerts)
+	require.Equal(t, []uint64{b.NotificationHash()}, p.entry.FiringAlerts)
 }
 
 // TestDedup_NoResolvedNotificationForMutedAlert illustrates
@@ -421,7 +421,7 @@ func TestDedup_NoResolvedNotificationForMutedAlert(t *testing.T) {
 
 		// The notification log still records the alert as firing, so a
 		// stateful receiver is left permanently out of sync.
-		require.Equal(t, []uint64{hashAlert(a)}, p.entry.FiringAlerts)
+		require.Equal(t, []uint64{a.NotificationHash()}, p.entry.FiringAlerts)
 		require.Empty(t, p.entry.ResolvedAlerts)
 	})
 
@@ -437,7 +437,7 @@ func TestDedup_NoResolvedNotificationForMutedAlert(t *testing.T) {
 		require.Equal(t, []*alert.Alert{aResolved}, notified)
 
 		require.Empty(t, p.entry.FiringAlerts)
-		require.Equal(t, []uint64{hashAlert(a)}, p.entry.ResolvedAlerts)
+		require.Equal(t, []uint64{a.NotificationHash()}, p.entry.ResolvedAlerts)
 	})
 }
 
@@ -458,7 +458,7 @@ func TestDedup_MutedAlertBreaksNotificationSequence(t *testing.T) {
 	notified, reason, _ := p.flush(base, a, b)
 	require.Equal(t, ReasonFirstNotification, reason)
 	require.Equal(t, []*alert.Alert{b}, notified)
-	require.Equal(t, []uint64{hashAlert(b)}, p.entry.FiringAlerts)
+	require.Equal(t, []uint64{b.NotificationHash()}, p.entry.FiringAlerts)
 
 	// b resolves while a is still firing. The dedup stage has only ever seen
 	// b, so it reports the whole group as resolved.
@@ -476,5 +476,5 @@ func TestDedup_MutedAlertBreaksNotificationSequence(t *testing.T) {
 	notified, reason, _ = p.flush(base.Add(2*time.Minute), a)
 	require.Equal(t, ReasonFirstNotification, reason)
 	require.Equal(t, []*alert.Alert{a}, notified)
-	require.Equal(t, []uint64{hashAlert(a)}, p.entry.FiringAlerts)
+	require.Equal(t, []uint64{a.NotificationHash()}, p.entry.FiringAlerts)
 }
