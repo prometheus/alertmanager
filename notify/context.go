@@ -19,8 +19,8 @@ import (
 	"github.com/prometheus/common/model"
 
 	"github.com/prometheus/alertmanager/alert"
+	"github.com/prometheus/alertmanager/eventrecorder"
 	"github.com/prometheus/alertmanager/nflog"
-	"github.com/prometheus/alertmanager/pkg/labels"
 )
 
 // notifyKey defines a custom type with which a context is populated to
@@ -40,9 +40,8 @@ const (
 	keyNflogStore
 	keyNotificationReason
 	keyMutedAlerts
-	keyAggrGroupID
 	keyFlushID
-	keyGroupMatchers
+	keyGroupInfo
 	keyRouteLabels
 	keyMutedAlertDetails
 )
@@ -202,17 +201,6 @@ func mutedAlertDetails(ctx context.Context) ([]*alert.Alert, bool) {
 	return v, ok
 }
 
-// WithAggrGroupID populates a context with an aggregation group UUID.
-func WithAggrGroupID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, keyAggrGroupID, id)
-}
-
-// AggrGroupID extracts an aggregation group UUID from the context.
-func AggrGroupID(ctx context.Context) (string, bool) {
-	v, ok := ctx.Value(keyAggrGroupID).(string)
-	return v, ok
-}
-
 // WithFlushID populates a context with a flush identifier.
 func WithFlushID(ctx context.Context, id uint64) context.Context {
 	return context.WithValue(ctx, keyFlushID, id)
@@ -224,15 +212,19 @@ func FlushID(ctx context.Context) (uint64, bool) {
 	return v, ok
 }
 
-// WithGroupMatchers populates a context with the route's matchers.
-func WithGroupMatchers(ctx context.Context, matchers labels.Matchers) context.Context {
-	return context.WithValue(ctx, keyGroupMatchers, matchers)
+// WithGroupInfo populates a context with a function returning the aggregation
+// group snapshot for the event recorder.
+func WithGroupInfo(ctx context.Context, info func() eventrecorder.AlertGroup) context.Context {
+	return context.WithValue(ctx, keyGroupInfo, info)
 }
 
-// GroupMatchers extracts the route's matchers from the context.
-func GroupMatchers(ctx context.Context) (labels.Matchers, bool) {
-	v, ok := ctx.Value(keyGroupMatchers).(labels.Matchers)
-	return v, ok
+// GroupInfo extracts the aggregation group snapshot from the context.
+func GroupInfo(ctx context.Context) (eventrecorder.AlertGroup, bool) {
+	fn, ok := ctx.Value(keyGroupInfo).(func() eventrecorder.AlertGroup)
+	if !ok {
+		return eventrecorder.AlertGroup{}, false
+	}
+	return fn(), true
 }
 
 // WithNflogStore populates a context with a reference to an nflog.Store.
