@@ -14,10 +14,12 @@
 package alert
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/common/model"
@@ -71,6 +73,18 @@ func (a *Alert) LabelSet() labelset.LabelSet {
 	return labelset.New(a.Labels, a.fingerprint)
 }
 
+// Clone returns a shallow copy of the alert, reading the cached notification
+// hash atomically so it is safe to call concurrently with NotificationHash.
+func (a *Alert) Clone() Alert {
+	return Alert{
+		notificationHash: atomic.LoadUint64(&a.notificationHash),
+		Alert:            a.Alert,
+		UpdatedAt:        a.UpdatedAt,
+		Timeout:          a.Timeout,
+		fingerprint:      a.fingerprint,
+	}
+}
+
 // Merge merges the timespan of two alerts based and overwrites annotations
 // based on the authoritative timestamp.  A new alert is returned, the labels
 // are assumed to be equal.
@@ -80,7 +94,8 @@ func (a *Alert) Merge(o *Alert) *Alert {
 		return o.Merge(a)
 	}
 
-	res := *o
+	res := o.Clone()
+	res.notificationHash = cmp.Or(res.notificationHash, atomic.LoadUint64(&a.notificationHash))
 
 	// Always pick the earliest starting time.
 	if a.StartsAt.Before(o.StartsAt) {

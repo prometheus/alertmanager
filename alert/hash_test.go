@@ -17,7 +17,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -130,13 +132,64 @@ func TestNotificationHashCopyAndMerge(t *testing.T) {
 	require.Equal(t, want, older.NotificationHash())
 
 	// A copy taken after the first use carries the cached value, one taken
-	// before computes its own.
-	cached := *older
+	// before computes its own. Merge preserves the cached value from either
+	// side.
+	cached := older.Clone()
 	cached.EndsAt = now.Add(time.Minute)
-	fresh := *younger
-	for _, a := range []*Alert{older, younger, &cached, &fresh, older.Merge(younger), younger.Merge(older)} {
+	require.Equal(t, want, cached.notificationHash)
+	fresh := younger.Clone()
+	require.Zero(t, fresh.notificationHash)
+
+	mergedOld := older.Merge(younger)
+	require.Equal(t, want, mergedOld.notificationHash)
+	mergedYoung := younger.Merge(older)
+	require.Equal(t, want, mergedYoung.notificationHash)
+
+	for _, a := range []*Alert{older, younger, &cached, &fresh, mergedOld, mergedYoung} {
 		require.Equal(t, want, a.NotificationHash())
 	}
+
+	// Concurrent NotificationHash, Clone, and Merge must not race.
+	t.Run("synctest", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			a := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now}, now.Add(-time.Minute), false)
+			b := New(model.Alert{Labels: labels, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)
+			go func() {
+				require.Equal(t, want, a.NotificationHash())
+				require.Equal(t, want, b.NotificationHash())
+			}()
+			go func() {
+				c := a.Clone()
+				require.Equal(t, want, c.NotificationHash())
+				require.Equal(t, want, a.Merge(b).NotificationHash())
+				require.Equal(t, want, b.Merge(a).NotificationHash())
+			}()
+			synctest.Wait()
+		})
+	})
+
+	t.Run("goroutines", func(t *testing.T) {
+		for range 100 {
+			a := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now}, now.Add(-time.Minute), false)
+			b := New(model.Alert{Labels: labels, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				<-start
+				require.Equal(t, want, a.NotificationHash())
+				require.Equal(t, want, b.NotificationHash())
+			})
+			wg.Go(func() {
+				<-start
+				c := a.Clone()
+				require.Equal(t, want, c.NotificationHash())
+				require.Equal(t, want, a.Merge(b).NotificationHash())
+				require.Equal(t, want, b.Merge(a).NotificationHash())
+			})
+			close(start)
+			wg.Wait()
+		}
+	})
 }
 
 // legacyNotificationHash is the encoding notify.hashAlert used before the hash
