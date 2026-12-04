@@ -173,14 +173,10 @@ func TestInhibitRuleHasEqual(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			equal := map[model.LabelName]struct{}{}
-			for _, ln := range c.equal {
-				equal[ln] = struct{}{}
-			}
 			r := &InhibitRule{
 				TargetMatchers: c.targetMatchers,
-				Equal:          equal,
-				cache:          newCache(equal),
+				Equal:          c.equal,
+				cache:          newCache(c.equal),
 			}
 			for _, v := range c.initial {
 				r.cache.set(v)
@@ -619,10 +615,7 @@ func TestInhibit(t *testing.T) {
 }
 
 func TestInhibitRule_fingerprintEquals(t *testing.T) {
-	c := newCache(map[model.LabelName]struct{}{
-		"cluster": {},
-		"service": {},
-	})
+	c := newCache([]model.LabelName{"cluster", "service"})
 
 	lset := model.LabelSet{
 		"cluster":  "prod",
@@ -731,9 +724,9 @@ func BenchmarkFingerprintEquals(b *testing.B) {
 	// Test fingerprintEquals with varying number of equal labels
 	for _, numLabels := range []int{1, 3, 5, 10} {
 		b.Run(fmt.Sprintf("%d_equal_labels", numLabels), func(b *testing.B) {
-			equalLabels := make(map[model.LabelName]struct{}, numLabels)
+			equalLabels := make([]model.LabelName, numLabels)
 			for i := range numLabels {
-				equalLabels[model.LabelName(fmt.Sprintf("label_%d", i))] = struct{}{}
+				equalLabels[i] = model.LabelName(fmt.Sprintf("label_%d", i))
 			}
 
 			c := newCache(equalLabels)

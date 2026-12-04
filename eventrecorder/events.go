@@ -219,12 +219,13 @@ func NewSilenceUpdatedEvent(silence *silencepb.Silence) EventData {
 }
 
 // NewInhibitRule snapshots an inhibition rule.
-func NewInhibitRule(name string, sourceMatchers, targetMatchers labels.Matchers, equal map[model.LabelName]struct{}) InhibitRule {
-	equalLabels := make([]string, 0, len(equal))
-	for label := range equal {
-		equalLabels = append(equalLabels, string(label))
+func NewInhibitRule(name string, sourceMatchers, targetMatchers labels.Matchers, equal []model.LabelName) InhibitRule {
+	equalLabels := make([]string, len(equal))
+	for i, label := range equal {
+		equalLabels[i] = string(label)
 	}
 	slices.Sort(equalLabels)
+	equalLabels = slices.Compact(equalLabels)
 	return InhibitRule{message: &events.InhibitRule{
 		Name: name, SourceMatchers: matchersToEvents(sourceMatchers), TargetMatchers: matchersToEvents(targetMatchers), EqualLabels: equalLabels,
 	}}

@@ -16,6 +16,7 @@ package inhibit
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -195,7 +196,7 @@ func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
 			tracing.EventInhibited(span, inhibitedByFP)
 			ih.recorder.RecordEvent(ctx, func() eventrecorder.EventData {
 				return eventrecorder.NewInhibitionMutedAlertEvent(
-					[]eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(r.Name, r.SourceMatchers, r.TargetMatchers, r.Equal)},
+					r.event,
 					fp, lset.LabelSet,
 					[]model.Fingerprint{inhibitedByFP},
 				)
@@ -222,12 +223,14 @@ type InhibitRule struct {
 	// The set of Filters which define the group of target alerts (which are
 	// inhibited by the source alerts).
 	TargetMatchers labels.Matchers
-	// A set of label names whose label values need to be identical in source and
-	// target alerts in order for the inhibition to take effect.
-	Equal map[model.LabelName]struct{}
+	// The label names whose values need to be identical in source and target
+	// alerts in order for the inhibition to take effect, sorted.
+	Equal []model.LabelName
 
 	// Cache of alerts matching source labels.
 	cache *cache
+	// Snapshot of the rule for the event recorder.
+	event []eventrecorder.InhibitRule
 }
 
 // NewInhibitRule returns a new InhibitRule based on a configuration definition.
@@ -279,10 +282,12 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 	// We append the new-style matchers. This can be simplified once the deprecated matcher syntax is removed.
 	targetm = append(targetm, cr.TargetMatchers...)
 
-	equal := map[model.LabelName]struct{}{}
-	for _, ln := range cr.Equal {
-		equal[model.LabelName(ln)] = struct{}{}
+	equal := make([]model.LabelName, len(cr.Equal))
+	for i, ln := range cr.Equal {
+		equal[i] = model.LabelName(ln)
 	}
+	slices.Sort(equal)
+	equal = slices.Compact(equal)
 
 	return &InhibitRule{
 		Name:           cr.Name,
@@ -290,6 +295,7 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 		TargetMatchers: targetm,
 		Equal:          equal,
 		cache:          newCache(equal),
+		event:          []eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(cr.Name, sourcem, targetm, equal)},
 	}
 }
 

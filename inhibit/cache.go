@@ -15,7 +15,6 @@ package inhibit
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -37,9 +36,9 @@ type cache struct {
 	index map[model.Fingerprint]model.FingerprintSet
 }
 
-func newCache(equal map[model.LabelName]struct{}) *cache {
+func newCache(equal []model.LabelName) *cache {
 	return &cache{
-		equalNames: slices.Sorted(maps.Keys(equal)),
+		equalNames: slices.Compact(slices.Sorted(slices.Values(equal))),
 		alerts:     make(map[model.Fingerprint]*alert.Alert),
 		index:      make(map[model.Fingerprint]model.FingerprintSet),
 	}
