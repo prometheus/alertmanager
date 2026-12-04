@@ -348,39 +348,28 @@ func silenceMatcherToEvents(matcher *silencepb.Matcher) *events.Matcher {
 	if matcher == nil {
 		return nil
 	}
-	eventType := events.Matcher_TYPE_UNSPECIFIED
+	var (
+		eventType   events.Matcher_Type
+		matcherType labels.MatchType
+	)
 	switch matcher.Type {
 	case silencepb.Matcher_EQUAL:
 		eventType = events.Matcher_TYPE_EQUAL
-	case silencepb.Matcher_REGEXP:
-		eventType = events.Matcher_TYPE_REGEXP
-	case silencepb.Matcher_NOT_EQUAL:
-		eventType = events.Matcher_TYPE_NOT_EQUAL
-	case silencepb.Matcher_NOT_REGEXP:
-		eventType = events.Matcher_TYPE_NOT_REGEXP
-	}
-	return &events.Matcher{Type: eventType, Name: matcher.Name, Pattern: matcher.Pattern, Rendered: silenceMatcherRendered(matcher)}
-}
-
-func silenceMatcherRendered(matcher *silencepb.Matcher) string {
-	var matcherType labels.MatchType
-	switch matcher.Type {
-	case silencepb.Matcher_EQUAL:
 		matcherType = labels.MatchEqual
 	case silencepb.Matcher_REGEXP:
+		eventType = events.Matcher_TYPE_REGEXP
 		matcherType = labels.MatchRegexp
 	case silencepb.Matcher_NOT_EQUAL:
+		eventType = events.Matcher_TYPE_NOT_EQUAL
 		matcherType = labels.MatchNotEqual
 	case silencepb.Matcher_NOT_REGEXP:
+		eventType = events.Matcher_TYPE_NOT_REGEXP
 		matcherType = labels.MatchNotRegexp
 	default:
-		return ""
+		return &events.Matcher{Type: events.Matcher_TYPE_UNSPECIFIED, Name: matcher.Name, Pattern: matcher.Pattern}
 	}
-	rendered := ""
-	if parsed, err := labels.NewMatcher(matcherType, matcher.Name, matcher.Pattern); err == nil {
-		rendered = parsed.String()
-	}
-	return rendered
+	rendered := (&labels.Matcher{Type: matcherType, Name: matcher.Name, Value: matcher.Pattern}).String()
+	return &events.Matcher{Type: eventType, Name: matcher.Name, Pattern: matcher.Pattern, Rendered: rendered}
 }
 
 func cloneTimestamp(timestamp *timestamppb.Timestamp) *timestamppb.Timestamp {

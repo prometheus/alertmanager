@@ -137,10 +137,52 @@ func TestSilenceEventPreservesLegacyMatchers(t *testing.T) {
 	require.Equal(t, "api.*", got[0].Pattern)
 }
 
-func TestSilenceMatcherUnknownTypeHasNoRenderedValue(t *testing.T) {
-	matcher := silenceMatcherToEvents(&silencepb.Matcher{Type: silencepb.Matcher_Type(99), Name: "service", Pattern: "api"})
-	require.Equal(t, events.Matcher_TYPE_UNSPECIFIED, matcher.Type)
-	require.Empty(t, matcher.Rendered)
+func TestSilenceMatcherToEvents(t *testing.T) {
+	cases := []struct {
+		in   *silencepb.Matcher
+		want *events.Matcher
+	}{
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_EQUAL, Name: "service", Pattern: "api"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_EQUAL, Name: "service", Pattern: "api", Rendered: `service="api"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_NOT_EQUAL, Name: "service", Pattern: `api"1`},
+			want: &events.Matcher{Type: events.Matcher_TYPE_NOT_EQUAL, Name: "service", Pattern: `api"1`, Rendered: `service!="api\"1"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_REGEXP, Name: "service", Pattern: "api.*"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_REGEXP, Name: "service", Pattern: "api.*", Rendered: `service=~"api.*"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_NOT_REGEXP, Name: "a b", Pattern: "api.*"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_NOT_REGEXP, Name: "a b", Pattern: "api.*", Rendered: `"a b"!~"api.*"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_Type(99), Name: "service", Pattern: "api"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_UNSPECIFIED, Name: "service", Pattern: "api"},
+		},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, silenceMatcherToEvents(tc.in))
+	}
+}
+
+func BenchmarkSilenceMatcherToEvents(b *testing.B) {
+	b.Run("equal", func(b *testing.B) {
+		m := &silencepb.Matcher{Type: silencepb.Matcher_EQUAL, Name: "service", Pattern: "api"}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = silenceMatcherToEvents(m)
+		}
+	})
+	b.Run("regexp", func(b *testing.B) {
+		m := &silencepb.Matcher{Type: silencepb.Matcher_REGEXP, Name: "service", Pattern: "api-(staging|prod)-[0-9]+"}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = silenceMatcherToEvents(m)
+		}
+	})
 }
 
 func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
