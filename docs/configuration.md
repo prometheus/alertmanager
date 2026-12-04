@@ -1901,6 +1901,10 @@ attributes:
 # Can only be used with role_arn.
 [ external_id: <string> ]
 
+# The name of the AWS service to sign requests for.
+# If not specified, the default value is `sns`.
+[ service_name: <string> ]
+
 # AWS STS RoleSessionName used when assuming a role.
 # Can only be used with role_arn. Must match the AWS constraint: 2-64 characters
 # consisting of word characters and +=,.@-
