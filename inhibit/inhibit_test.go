@@ -654,6 +654,23 @@ func TestInhibitRule_fingerprintEquals(t *testing.T) {
 	require.Equal(t, c.fingerprintEquals(lset4), c.fingerprintEquals(lset5))
 }
 
+func TestInhibitRuleDropsDuplicateEqualNames(t *testing.T) {
+	t.Parallel()
+
+	want := []model.LabelName{"cluster", "service"}
+
+	r := NewInhibitRule(amcommoncfg.InhibitRule{Equal: []string{"service", "cluster", "service", "cluster"}})
+	require.Equal(t, want, r.Equal)
+	require.Equal(t, want, r.cache.equalNames)
+
+	// newCache drops duplicates on its own too, so no caller can make the
+	// index hash a label twice.
+	c := newCache([]model.LabelName{"service", "cluster", "service"})
+	require.Equal(t, want, c.equalNames)
+	lset := model.LabelSet{"cluster": "prod", "service": "api", "instance": "host1"}
+	require.Equal(t, newCache(want).fingerprintEquals(lset), c.fingerprintEquals(lset))
+}
+
 func TestInhibitRuleIndexSurvivesGC(t *testing.T) {
 	now := time.Now()
 	r := NewInhibitRule(amcommoncfg.InhibitRule{Equal: []string{"cluster"}})
