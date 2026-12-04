@@ -84,10 +84,10 @@ func TestInhibitRuleSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	target, err := labels.NewMatcher(labels.MatchEqual, "severity", "warning")
 	require.NoError(t, err)
-	equal := map[model.LabelName]struct{}{"cluster": {}, "alertname": {}}
+	equal := []model.LabelName{"cluster", "alertname"}
 
 	rule := NewInhibitRule("my-rule", labels.Matchers{source}, labels.Matchers{target}, equal)
-	delete(equal, "cluster")
+	equal[0] = "changed"
 
 	require.Equal(t, "my-rule", rule.message.Name)
 	require.Equal(t, []string{"alertname", "cluster"}, rule.message.EqualLabels)

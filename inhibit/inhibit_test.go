@@ -173,14 +173,10 @@ func TestInhibitRuleHasEqual(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			equal := map[model.LabelName]struct{}{}
-			for _, ln := range c.equal {
-				equal[ln] = struct{}{}
-			}
 			r := &InhibitRule{
 				TargetMatchers: c.targetMatchers,
-				Equal:          equal,
-				cache:          newCache(equal),
+				Equal:          c.equal,
+				cache:          newCache(c.equal),
 			}
 			for _, v := range c.initial {
 				r.cache.set(v)
@@ -619,10 +615,7 @@ func TestInhibit(t *testing.T) {
 }
 
 func TestInhibitRule_fingerprintEquals(t *testing.T) {
-	c := newCache(map[model.LabelName]struct{}{
-		"cluster": {},
-		"service": {},
-	})
+	c := newCache([]model.LabelName{"cluster", "service"})
 
 	lset := model.LabelSet{
 		"cluster":  "prod",
@@ -646,6 +639,36 @@ func TestInhibitRule_fingerprintEquals(t *testing.T) {
 		"service": "api",
 	}
 	require.NotEqual(t, fp, c.fingerprintEquals(lset3))
+
+	// A missing equal label differs from a present one, and matches another
+	// label set missing it.
+	lset4 := model.LabelSet{
+		"cluster":  "prod",
+		"instance": "host1",
+	}
+	require.NotEqual(t, fp, c.fingerprintEquals(lset4))
+	lset5 := model.LabelSet{
+		"cluster":  "prod",
+		"instance": "host2",
+	}
+	require.Equal(t, c.fingerprintEquals(lset4), c.fingerprintEquals(lset5))
+}
+
+func TestInhibitRuleDropsDuplicateEqualNames(t *testing.T) {
+	t.Parallel()
+
+	want := []model.LabelName{"cluster", "service"}
+
+	r := NewInhibitRule(amcommoncfg.InhibitRule{Equal: []string{"service", "cluster", "service", "cluster"}})
+	require.Equal(t, want, r.Equal)
+	require.Equal(t, want, r.cache.equalNames)
+
+	// newCache drops duplicates on its own too, so no caller can make the
+	// index hash a label twice.
+	c := newCache([]model.LabelName{"service", "cluster", "service"})
+	require.Equal(t, want, c.equalNames)
+	lset := model.LabelSet{"cluster": "prod", "service": "api", "instance": "host1"}
+	require.Equal(t, newCache(want).fingerprintEquals(lset), c.fingerprintEquals(lset))
 }
 
 func TestInhibitRuleIndexSurvivesGC(t *testing.T) {
@@ -718,9 +741,9 @@ func BenchmarkFingerprintEquals(b *testing.B) {
 	// Test fingerprintEquals with varying number of equal labels
 	for _, numLabels := range []int{1, 3, 5, 10} {
 		b.Run(fmt.Sprintf("%d_equal_labels", numLabels), func(b *testing.B) {
-			equalLabels := make(map[model.LabelName]struct{}, numLabels)
+			equalLabels := make([]model.LabelName, numLabels)
 			for i := range numLabels {
-				equalLabels[model.LabelName(fmt.Sprintf("label_%d", i))] = struct{}{}
+				equalLabels[i] = model.LabelName(fmt.Sprintf("label_%d", i))
 			}
 
 			c := newCache(equalLabels)
