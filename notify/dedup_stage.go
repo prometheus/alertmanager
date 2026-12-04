@@ -43,7 +43,7 @@ func NewDedupStage(rs ResolvedSender, l NotificationLog, recv *nflogpb.Receiver)
 		nflog: l,
 		recv:  recv,
 		now:   utcNow,
-		hash:  hashAlert,
+		hash:  (*alert.Alert).NotificationHash,
 	}
 }
 

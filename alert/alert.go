@@ -30,6 +30,12 @@ import (
 // The type is never exposed to external communication and the
 // embedded alert has to be sanitized beforehand.
 type Alert struct {
+	// notificationHash caches NotificationHash, 0 until first use. It is a
+	// plain word rather than atomic.Uint64 so Clone can return Alert by value,
+	// and the first field because sync/atomic only guarantees 64-bit alignment
+	// on 32-bit platforms for the first word of an allocated struct.
+	notificationHash uint64
+
 	model.Alert
 
 	// The authoritative timestamp.
