@@ -14,9 +14,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -101,6 +103,14 @@ func TestReceivers(ctx context.Context, c TestReceiversParams, tmpl *template.Te
 				ConfigResults: []TestReceiverConfigResult{},
 			}
 		}
+		// Integrations finish in any order, so sort them to keep the output
+		// stable between runs.
+		slices.SortStableFunc(results, func(a, b result) int {
+			return cmp.Or(
+				cmp.Compare(a.Integration.Name(), b.Integration.Name()),
+				cmp.Compare(a.Integration.Index(), b.Integration.Index()),
+			)
+		})
 		for _, result := range results {
 			tmp := m[result.Receiver.Name]
 			status := "ok"

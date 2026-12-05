@@ -194,3 +194,37 @@ receivers:
 	require.Contains(t, bodies[0], `"severity":"critical"`)
 	require.Contains(t, bodies[0], `"summary":"custom summary"`)
 }
+
+func TestTestReceivers_StableIntegrationOrder(t *testing.T) {
+	t.Parallel()
+
+	hook := newRecordingServer(t, http.StatusOK)
+	teams := newRecordingServer(t, http.StatusAccepted)
+
+	cfg := loadTestReceiversConfig(t, fmt.Sprintf(`
+route:
+  receiver: all
+receivers:
+  - name: all
+    webhook_configs:
+      - url: %[1]s/first
+      - url: %[1]s/second
+    msteamsv2_configs:
+      - webhook_url: %[2]s/teams
+`, hook.URL, teams.URL))
+
+	tmpl, err := getTemplate(cfg)
+	require.NoError(t, err)
+
+	for range 5 {
+		result, err := TestReceivers(context.Background(), TestReceiversParams{Receivers: cfg.Receivers}, tmpl)
+		require.NoError(t, err)
+		require.Len(t, result.Receivers, 1)
+
+		var names []string
+		for _, r := range result.Receivers[0].ConfigResults {
+			names = append(names, r.Name)
+		}
+		require.Equal(t, []string{"msteamsv2", "webhook", "webhook"}, names)
+	}
+}
