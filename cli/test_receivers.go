@@ -74,7 +74,7 @@ func (t *testReceiversCmd) testReceivers(ctx context.Context, _ *kingpin.ParseCo
 	fmt.Printf("Checking alertmanager config '%s'...\n", t.configFile)
 	cfg, err := config.LoadFile(t.configFile)
 	if err != nil {
-		return ErrInvalidConfigFile
+		return fmt.Errorf("%w: %w", ErrInvalidConfigFile, err)
 	}
 
 	if cfg != nil {
@@ -95,7 +95,7 @@ func (t *testReceiversCmd) testReceivers(ctx context.Context, _ *kingpin.ParseCo
 		if t.alertFile != "" {
 			alert, err := loadAlertConfigFile(t.alertFile)
 			if err != nil {
-				return ErrInvalidAlertFile
+				return fmt.Errorf("%w: %w", ErrInvalidAlertFile, err)
 			}
 			c.Alert = alert
 		}

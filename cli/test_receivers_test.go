@@ -38,7 +38,7 @@ func Test_TestReceivers_Error(t *testing.T) {
 
 		err := test.testReceivers(ctx, &parseContext)
 		require.Error(t, err)
-		require.Equal(t, ErrInvalidConfigFile.Error(), err.Error())
+		require.ErrorIs(t, err, ErrInvalidConfigFile)
 	})
 
 	t.Run("invalid alert", func(t *testing.T) {
@@ -49,7 +49,7 @@ func Test_TestReceivers_Error(t *testing.T) {
 
 		err := test.testReceivers(ctx, &parseContext)
 		require.Error(t, err)
-		require.Equal(t, ErrInvalidAlertFile.Error(), err.Error())
+		require.ErrorIs(t, err, ErrInvalidAlertFile)
 	})
 
 	t.Run("no receivers", func(t *testing.T) {

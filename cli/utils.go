@@ -132,7 +132,7 @@ func loadAlertConfigFile(filename string) (*TestReceiversAlertParams, error) {
 func getTemplate(cfg *config.Config) (*template.Template, error) {
 	tmpl, err := template.FromGlobs(cfg.Templates)
 	if err != nil {
-		return nil, ErrInvalidTemplate
+		return nil, fmt.Errorf("%w: %w", ErrInvalidTemplate, err)
 	}
 	if alertmanagerURL != nil {
 		tmpl.ExternalURL = alertmanagerURL
