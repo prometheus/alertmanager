@@ -80,7 +80,8 @@ global:
   # The default hostname to identify to the SMTP server.
   [ smtp_hello: <string> | default = "localhost" ]
   # SMTP Auth using CRAM-MD5, LOGIN and PLAIN. If empty, Alertmanager doesn't authenticate to the SMTP server.
-  # PLAIN is only supported when using TLS.
+  # Go's PLAIN authentication requires TLS for remote SMTP servers.
+  # LOGIN authentication can send credentials over an unencrypted connection.
   [ smtp_auth_username: <string> ]
   # SMTP Auth using LOGIN and PLAIN.
   [ smtp_auth_password: <secret> ]
@@ -92,8 +93,7 @@ global:
   [ smtp_auth_secret: <secret> ]
   # SMTP Auth using CRAM-MD5.
   [ smtp_auth_secret_file: <string> ]
-  # The default SMTP TLS requirement.
-  # Note that Go does not support unencrypted connections to remote SMTP endpoints.
+  # The default value of require_tls for email receivers.
   [ smtp_require_tls: <bool> | default = true ]
   # The default TLS configuration for SMTP receivers
   [ smtp_tls_config: <tls_config> ]
@@ -1110,8 +1110,10 @@ to: <tmpl_string>
 [ auth_secret_file: <secret> | default = global.smtp_auth_secret_file ]
 [ auth_identity: <string> | default = global.smtp_auth_identity ]
 
-# The SMTP TLS requirement.
-# Note that Go does not support unencrypted connections to remote SMTP endpoints.
+# Require TLS for the SMTP connection, either from the start (implicit TLS)
+# or by upgrading the connection with STARTTLS before authentication or mail delivery.
+# Disabling this setting skips STARTTLS, even if the server advertises it.
+# Use TLS to protect SMTP credentials and message content in transit.
 [ require_tls: <bool> | default = global.smtp_require_tls ]
 
 # Force use of implicit TLS (direct TLS connection) for better security.
