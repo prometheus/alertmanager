@@ -25,6 +25,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -46,6 +47,11 @@ type Email struct {
 	tmpl     *template.Template
 	logger   *slog.Logger
 	hostname string
+
+	// oauth2Mtx serializes token requests and guards the fields below.
+	oauth2Mtx     sync.Mutex
+	oauth2RT      http.RoundTripper
+	oauth2Capture *tokenCapture
 }
 
 // New returns a new Email notifier.
@@ -69,7 +75,7 @@ func New(c *EmailConfig, t *template.Template, l *slog.Logger) *Email {
 }
 
 // auth resolves a string of authentication mechanisms.
-func (n *Email) auth(mechs string) (smtp.Auth, error) {
+func (n *Email) auth(ctx context.Context, mechs string) (smtp.Auth, error) {
 	username := n.conf.AuthUsername
 
 	// If no username is set, keep going without authentication.
@@ -114,6 +120,17 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 				continue
 			}
 			return LoginAuth(username, password), nil
+		case "XOAUTH2":
+			if !n.conf.UsesXOAuth2() {
+				errs = errors.Join(errs, errors.New("missing token or oauth2 configuration for XOAUTH2 auth mechanism"))
+				continue
+			}
+			token, tokenErr := n.getAuthToken(ctx)
+			if tokenErr != nil {
+				errs = errors.Join(errs, tokenErr)
+				continue
+			}
+			return newXOAuth2Auth(username, token), nil
 		default:
 			errs = errors.Join(errs, errors.New("unknown auth mechanism: "+mech))
 		}
@@ -200,7 +217,7 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 	}
 
 	if ok, mech := c.Extension("AUTH"); ok {
-		auth, err := n.auth(mech)
+		auth, err := n.auth(ctx, mech)
 		if err != nil {
 			return notify.Retry(0, fmt.Errorf("find auth mechanism: %w", err), notify.DefaultReason)
 		}
@@ -406,6 +423,98 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 		}
 	}
 	return nil, nil
+}
+
+type xoauth2Auth struct {
+	username, token string
+}
+
+// newXOAuth2Auth returns an smtp.Auth implementing the XOAUTH2 SASL mechanism
+// with the given user name and OAuth 2.0 access token.
+func newXOAuth2Auth(username, token string) smtp.Auth {
+	return &xoauth2Auth{username, token}
+}
+
+// Start refuses to send the bearer token over an unencrypted connection to a
+// remote host, like smtp.PlainAuth does for passwords.
+func (a *xoauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && !isLocalhost(server.Name) {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	return "XOAUTH2", []byte("user=" + a.username + "\x01auth=Bearer " + a.token + "\x01\x01"), nil
+}
+
+// Next answers the error challenge a server sends when it rejects the token.
+// The mechanism requires an empty response, after which the server fails the
+// authentication with its final status line.
+func (a *xoauth2Auth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if more {
+		return []byte{}, nil
+	}
+	return nil, nil
+}
+
+func isLocalhost(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
+}
+
+// tokenCapture is an http.RoundTripper that never contacts a server. It
+// records the Authorization header set by the OAuth 2.0 round tripper wrapped
+// around it. The common package does not expose the token itself, so the token
+// is read back from the "Bearer <token>" header that the round tripper sets
+// after fetching or reusing a cached token.
+type tokenCapture struct {
+	authorization string
+}
+
+func (t *tokenCapture) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.authorization = req.Header.Get("Authorization")
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+// getAuthToken returns the access token for XOAUTH2, either the configured
+// static token or one obtained (and cached until expiry) from the OAuth 2.0
+// token endpoint.
+func (n *Email) getAuthToken(ctx context.Context) (string, error) {
+	if len(n.conf.AuthTokenFile) > 0 {
+		content, err := os.ReadFile(n.conf.AuthTokenFile)
+		if err != nil {
+			return "", fmt.Errorf("could not read %s: %w", n.conf.AuthTokenFile, err)
+		}
+		return strings.TrimSpace(string(content)), nil
+	}
+	if len(n.conf.AuthToken) > 0 {
+		return string(n.conf.AuthToken), nil
+	}
+	if n.conf.OAuth2 == nil {
+		return "", errors.New("missing token for XOAUTH2 auth mechanism")
+	}
+
+	n.oauth2Mtx.Lock()
+	defer n.oauth2Mtx.Unlock()
+	if n.oauth2RT == nil {
+		var secret commoncfg.SecretReader = commoncfg.NewInlineSecret(string(n.conf.OAuth2.ClientSecret))
+		if n.conf.OAuth2.ClientSecretFile != "" {
+			secret = commoncfg.NewFileSecret(n.conf.OAuth2.ClientSecretFile)
+		}
+		n.oauth2Capture = &tokenCapture{}
+		n.oauth2RT = commoncfg.NewOAuth2RoundTripper(secret, n.conf.OAuth2, n.oauth2Capture)
+	}
+
+	// The request is never sent. The round tripper adds the (cached or
+	// freshly fetched) access token and hands it to the capturing transport.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.conf.OAuth2.TokenURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("oauth2 token request: %w", err)
+	}
+	if _, err := n.oauth2RT.RoundTrip(req); err != nil {
+		return "", fmt.Errorf("fetch oauth2 token: %w", err)
+	}
+	_, token, ok := strings.Cut(n.oauth2Capture.authorization, " ")
+	if !ok || token == "" {
+		return "", errors.New("oauth2 token endpoint returned no access token")
+	}
+	return token, nil
 }
 
 func (n *Email) getPassword() (string, error) {

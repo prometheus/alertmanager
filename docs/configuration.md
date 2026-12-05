@@ -92,6 +92,14 @@ global:
   [ smtp_auth_secret: <secret> ]
   # SMTP Auth using CRAM-MD5.
   [ smtp_auth_secret_file: <string> ]
+  # SMTP Auth using XOAUTH2 with a static OAuth 2.0 access token.
+  # smtp_auth_token and smtp_auth_token_file are mutually exclusive.
+  [ smtp_auth_token: <secret> ]
+  [ smtp_auth_token_file: <string> ]
+  # SMTP Auth using XOAUTH2 with access tokens fetched from an OAuth 2.0 token endpoint.
+  # Mutually exclusive with smtp_auth_token, smtp_auth_token_file and the
+  # password, secret and identity settings above.
+  [ smtp_oauth2: <oauth2> ]
   # The default SMTP TLS requirement.
   # Note that Go does not support unencrypted connections to remote SMTP endpoints.
   [ smtp_require_tls: <bool> | default = true ]
@@ -1110,6 +1118,19 @@ to: <tmpl_string>
 [ auth_secret_file: <secret> | default = global.smtp_auth_secret_file ]
 [ auth_identity: <string> | default = global.smtp_auth_identity ]
 
+# SMTP authentication using the XOAUTH2 mechanism, as required by providers
+# that have disabled password authentication (for example Gmail and Microsoft 365).
+# Requires auth_username, and is used when the server advertises XOAUTH2.
+# The token is not sent over an unencrypted connection to a remote host.
+# auth_token and auth_token_file are mutually exclusive, and both are mutually
+# exclusive with oauth2 and with the password, secret and identity settings.
+# The token file is read on every notification.
+[ auth_token: <secret> | default = global.smtp_auth_token ]
+[ auth_token_file: <string> | default = global.smtp_auth_token_file ]
+# Fetches access tokens from an OAuth 2.0 token endpoint. Tokens are cached
+# until they expire.
+[ oauth2: <oauth2> | default = global.smtp_oauth2 ]
+
 # The SMTP TLS requirement.
 # Note that Go does not support unencrypted connections to remote SMTP endpoints.
 [ require_tls: <bool> | default = global.smtp_require_tls ]
@@ -1161,6 +1182,24 @@ receivers:
         smarthost: smtp.example.com:465  # Auto-detects implicit TLS
       - to: alerts@example.com
         smarthost: smtp.example.com:587  # Auto-detects explicit TLS
+```
+
+#### Email XOAUTH2 Example
+
+```yaml
+receivers:
+  - name: email-oauth2
+    email_configs:
+      - to: alerts@example.com
+        from: alertmanager@example.com
+        smarthost: smtp.office365.com:587
+        auth_username: alertmanager@example.com
+        oauth2:
+          client_id: <client id>
+          client_secret_file: /etc/alertmanager/smtp-client-secret
+          token_url: https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token
+          scopes:
+            - https://outlook.office365.com/.default
 ```
 
 ### `<mattermost_config>`
