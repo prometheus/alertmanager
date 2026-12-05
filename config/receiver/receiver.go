@@ -46,20 +46,53 @@ import (
 // BuildReceiverIntegrations builds a list of integration notifiers off of a
 // receiver config.
 func BuildReceiverIntegrations(nc config.Receiver, tmpl *template.Template, logger *slog.Logger, httpOpts ...commoncfg.HTTPClientOption) ([]notify.Integration, error) {
+	var (
+		errs         error
+		integrations []notify.Integration
+	)
+	for _, r := range BuildReceiverIntegrationResults(nc, tmpl, logger, httpOpts...) {
+		if r.Err != nil {
+			errs = errors.Join(errs, r.Err)
+			continue
+		}
+		integrations = append(integrations, r.Integration)
+	}
+	return integrations, errs
+}
+
+// IntegrationResult is the outcome of building a single integration of a
+// receiver.
+type IntegrationResult struct {
+	// Integration identifies the integration by name and index. When Err is
+	// non-nil the integration has no notifier and must not be notified.
+	Integration notify.Integration
+	// Err is the error returned while building the integration, if any.
+	Err error
+}
+
+// BuildReceiverIntegrationResults builds every integration of a receiver
+// config and reports the outcome of each one separately, in configuration
+// order. Unlike BuildReceiverIntegrations it keeps the integrations that
+// failed to build, so callers can tell which ones are misconfigured.
+func BuildReceiverIntegrationResults(nc config.Receiver, tmpl *template.Template, logger *slog.Logger, httpOpts ...commoncfg.HTTPClientOption) []IntegrationResult {
 	if logger == nil {
 		logger = promslog.NewNopLogger()
 	}
 
 	var (
-		errs         error
-		integrations []notify.Integration
-		add          = func(name string, i int, rs notify.ResolvedSender, f func(l *slog.Logger) (notify.Notifier, error)) {
+		results []IntegrationResult
+		add     = func(name string, i int, rs notify.ResolvedSender, f func(l *slog.Logger) (notify.Notifier, error)) {
 			n, err := f(logger.With("integration", name))
 			if err != nil {
-				errs = errors.Join(errs, err)
+				results = append(results, IntegrationResult{
+					Integration: notify.NewIntegration(nil, rs, name, i, nc.Name),
+					Err:         err,
+				})
 				return
 			}
-			integrations = append(integrations, notify.NewIntegration(n, rs, name, i, nc.Name))
+			results = append(results, IntegrationResult{
+				Integration: notify.NewIntegration(n, rs, name, i, nc.Name),
+			})
 		}
 	)
 
@@ -118,5 +151,5 @@ func BuildReceiverIntegrations(nc config.Receiver, tmpl *template.Template, logg
 		add("mattermost", i, c, func(l *slog.Logger) (notify.Notifier, error) { return mattermost.New(c, tmpl, l, httpOpts...) })
 	}
 
-	return integrations, errs
+	return results
 }

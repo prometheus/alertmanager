@@ -88,3 +88,50 @@ func TestBuildReceiverIntegrations(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildReceiverIntegrationResults(t *testing.T) {
+	t.Parallel()
+
+	receiver := config.Receiver{
+		Name: "foo",
+		WebhookConfigs: []*webhook.WebhookConfig{
+			{
+				HTTPConfig: &commoncfg.HTTPClientConfig{},
+			},
+			{
+				HTTPConfig: &commoncfg.HTTPClientConfig{
+					TLSConfig: commoncfg.TLSConfig{
+						CAFile: "not_existing",
+					},
+				},
+			},
+			{
+				HTTPConfig: &commoncfg.HTTPClientConfig{},
+				NotifierConfig: amcommoncfg.NotifierConfig{
+					VSendResolved: true,
+				},
+			},
+		},
+	}
+
+	results := BuildReceiverIntegrationResults(receiver, nil, nil)
+	require.Len(t, results, 3)
+
+	for i, r := range results {
+		require.Equal(t, "webhook", r.Integration.Name())
+		require.Equal(t, i, r.Integration.Index())
+	}
+	require.NoError(t, results[0].Err)
+	require.Error(t, results[1].Err)
+	require.NoError(t, results[2].Err)
+	require.True(t, results[2].Integration.SendResolved())
+
+	// BuildReceiverIntegrations drops the integration that failed to build
+	// and reports its error.
+	integrations, err := BuildReceiverIntegrations(receiver, nil, nil)
+	require.Error(t, err)
+	require.ErrorContains(t, err, results[1].Err.Error())
+	require.Len(t, integrations, 2)
+	require.Equal(t, 0, integrations[0].Index())
+	require.Equal(t, 2, integrations[1].Index())
+}
