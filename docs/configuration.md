@@ -81,6 +81,7 @@ global:
   [ smtp_hello: <string> | default = "localhost" ]
   # SMTP Auth using CRAM-MD5, LOGIN and PLAIN. If empty, Alertmanager doesn't authenticate to the SMTP server.
   # Go's PLAIN authentication requires TLS for remote SMTP servers.
+  # LOGIN authentication can send credentials over an unencrypted connection.
   [ smtp_auth_username: <string> ]
   # SMTP Auth using LOGIN and PLAIN.
   [ smtp_auth_password: <secret> ]
