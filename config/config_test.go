@@ -2027,3 +2027,90 @@ receivers:
 		t.Errorf("expected local proxy_url %q, got %q", "http://local-proxy.example.com:8080", got)
 	}
 }
+
+func TestSMTPXOAuth2Defaults(t *testing.T) {
+	cfg, err := LoadFile("testdata/conf.smtp-xoauth2-good.yml")
+	require.NoError(t, err)
+	ecs := cfg.Receivers[0].EmailConfigs
+	require.Len(t, ecs, 5)
+
+	// The first receiver inherits the global OAuth 2.0 settings and username.
+	require.Equal(t, "globaluser@example.org", ecs[0].AuthUsername)
+	require.NotNil(t, ecs[0].OAuth2)
+	require.Equal(t, "global-client", ecs[0].OAuth2.ClientID)
+	require.Equal(t, "https://login.example.org/token", ecs[0].OAuth2.TokenURL)
+	require.Equal(t, []string{"https://mail.example.org/"}, ecs[0].OAuth2.Scopes)
+	require.Empty(t, ecs[0].AuthToken)
+
+	// A static token replaces the global OAuth 2.0 settings.
+	require.Equal(t, "user2@example.org", ecs[1].AuthUsername)
+	require.Equal(t, commoncfg.Secret("static-token"), ecs[1].AuthToken)
+	require.Nil(t, ecs[1].OAuth2)
+
+	require.Equal(t, "/tmp/token", ecs[2].AuthTokenFile)
+	require.Empty(t, ecs[2].AuthToken)
+	require.Nil(t, ecs[2].OAuth2)
+
+	require.Equal(t, "local-client", ecs[3].OAuth2.ClientID)
+	require.Equal(t, "/tmp/client-secret", ecs[3].OAuth2.ClientSecretFile)
+
+	// Password settings do not pick up the global OAuth 2.0 settings.
+	require.Equal(t, commoncfg.Secret("mypassword"), ecs[4].AuthPassword)
+	require.Nil(t, ecs[4].OAuth2)
+	require.Empty(t, ecs[4].AuthToken)
+	require.Empty(t, ecs[4].AuthTokenFile)
+}
+
+func TestSMTPXOAuth2GlobalToken(t *testing.T) {
+	cfg, err := LoadFile("testdata/conf.smtp-xoauth2-global-token.yml")
+	require.NoError(t, err)
+	ec := cfg.Receivers[0].EmailConfigs[0]
+	require.Equal(t, "/tmp/globaltoken", ec.AuthTokenFile)
+	require.Equal(t, "globaluser@example.org", ec.AuthUsername)
+	require.Empty(t, ec.AuthPasswordFile)
+}
+
+func TestSMTPXOAuth2Errors(t *testing.T) {
+	for file, expected := range map[string]string{
+		"testdata/conf.smtp-xoauth2-and-password.yml":          "auth_token, auth_token_file and oauth2 cannot be combined with auth_password, auth_password_file, auth_secret, auth_secret_file or auth_identity",
+		"testdata/conf.smtp-xoauth2-token-and-oauth2.yml":      "at most one of auth_token, auth_token_file & oauth2 must be configured",
+		"testdata/conf.smtp-xoauth2-no-username.yml":           "auth_username must be set when auth_token, auth_token_file or oauth2 is configured",
+		"testdata/conf.smtp-xoauth2-global-conflict.yml":       "smtp_auth_token, smtp_auth_token_file and smtp_oauth2 cannot be combined with smtp_auth_password, smtp_auth_password_file, smtp_auth_secret, smtp_auth_secret_file or smtp_auth_identity",
+		"testdata/conf.smtp-xoauth2-global-token-and-file.yml": "at most one of smtp_auth_token & smtp_auth_token_file must be configured",
+		"testdata/conf.smtp-xoauth2-oauth2-invalid.yml":        "oauth2 token_url must be configured",
+	} {
+		t.Run(file, func(t *testing.T) {
+			_, err := LoadFile(file)
+			require.EqualError(t, err, expected)
+		})
+	}
+}
+
+func TestSMTPXOAuth2SecretsAreRedacted(t *testing.T) {
+	cfg, err := LoadFile("testdata/conf.smtp-xoauth2-good.yml")
+	require.NoError(t, err)
+	out := cfg.String()
+	require.NotContains(t, out, "global-client-secret")
+	require.NotContains(t, out, "static-token")
+	require.Contains(t, out, "client_secret: <secret>")
+	require.Contains(t, out, "auth_token: <secret>")
+	// File paths are not secrets.
+	require.Contains(t, out, "auth_token_file: /tmp/token")
+}
+
+func TestSMTPGlobalOAuth2Invalid(t *testing.T) {
+	_, err := Load(`
+global:
+  smtp_smarthost: 'localhost:587'
+  smtp_from: 'alertmanager@example.org'
+  smtp_auth_username: 'u'
+  smtp_oauth2:
+    client_id: 'c'
+    client_secret: 's'
+route:
+  receiver: 'r'
+receivers:
+  - name: 'r'
+`)
+	require.EqualError(t, err, "smtp_oauth2: oauth2 token_url must be configured")
+}

@@ -366,6 +366,23 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		return errors.New("at most one of smtp_auth_password & smtp_auth_password_file must be configured")
 	}
 
+	if len(c.Global.SMTPAuthToken) > 0 && len(c.Global.SMTPAuthTokenFile) > 0 {
+		return errors.New("at most one of smtp_auth_token & smtp_auth_token_file must be configured")
+	}
+
+	if (len(c.Global.SMTPAuthToken) > 0 || len(c.Global.SMTPAuthTokenFile) > 0) && c.Global.SMTPOAuth2 != nil {
+		return errors.New("at most one of smtp_auth_token, smtp_auth_token_file & smtp_oauth2 must be configured")
+	}
+
+	if err := email.ValidateOAuth2(c.Global.SMTPOAuth2); err != nil {
+		return fmt.Errorf("smtp_oauth2: %w", err)
+	}
+
+	if (len(c.Global.SMTPAuthToken) > 0 || len(c.Global.SMTPAuthTokenFile) > 0 || c.Global.SMTPOAuth2 != nil) &&
+		(len(c.Global.SMTPAuthPassword) > 0 || len(c.Global.SMTPAuthPasswordFile) > 0 || len(c.Global.SMTPAuthSecret) > 0 || len(c.Global.SMTPAuthSecretFile) > 0 || c.Global.SMTPAuthIdentity != "") {
+		return errors.New("smtp_auth_token, smtp_auth_token_file and smtp_oauth2 cannot be combined with smtp_auth_password, smtp_auth_password_file, smtp_auth_secret, smtp_auth_secret_file or smtp_auth_identity")
+	}
+
 	if c.Global.RocketchatToken != nil && len(c.Global.RocketchatTokenFile) > 0 {
 		return errors.New("at most one of rocketchat_token & rocketchat_token_file must be configured")
 	}
@@ -413,15 +430,29 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 			}
 			ec.Hello = cmp.Or(ec.Hello, c.Global.SMTPHello)
 			ec.AuthUsername = cmp.Or(ec.AuthUsername, c.Global.SMTPAuthUsername)
-			if ec.AuthPassword == "" && ec.AuthPasswordFile == "" {
-				ec.AuthPassword = c.Global.SMTPAuthPassword
-				ec.AuthPasswordFile = c.Global.SMTPAuthPasswordFile
+			// Global password based credentials and global XOAUTH2 credentials
+			// are exclusive, so a receiver that configures one kind opts out of
+			// the global defaults of the other kind.
+			localPassword := ec.AuthPassword != "" || ec.AuthPasswordFile != "" || ec.AuthSecret != "" || ec.AuthSecretFile != "" || ec.AuthIdentity != ""
+			if !ec.UsesXOAuth2() {
+				if ec.AuthPassword == "" && ec.AuthPasswordFile == "" {
+					ec.AuthPassword = c.Global.SMTPAuthPassword
+					ec.AuthPasswordFile = c.Global.SMTPAuthPasswordFile
+				}
+				if ec.AuthSecret == "" && ec.AuthSecretFile == "" {
+					ec.AuthSecret = c.Global.SMTPAuthSecret
+					ec.AuthSecretFile = c.Global.SMTPAuthSecretFile
+				}
+				ec.AuthIdentity = cmp.Or(ec.AuthIdentity, c.Global.SMTPAuthIdentity)
+				if !localPassword {
+					ec.AuthToken = c.Global.SMTPAuthToken
+					ec.AuthTokenFile = c.Global.SMTPAuthTokenFile
+					ec.OAuth2 = c.Global.SMTPOAuth2
+				}
 			}
-			if ec.AuthSecret == "" && ec.AuthSecretFile == "" {
-				ec.AuthSecret = c.Global.SMTPAuthSecret
-				ec.AuthSecretFile = c.Global.SMTPAuthSecretFile
+			if ec.UsesXOAuth2() && ec.AuthUsername == "" {
+				return errors.New("auth_username must be set when auth_token, auth_token_file or oauth2 is configured")
 			}
-			ec.AuthIdentity = cmp.Or(ec.AuthIdentity, c.Global.SMTPAuthIdentity)
 			if ec.RequireTLS == nil {
 				ec.RequireTLS = new(bool)
 				*ec.RequireTLS = c.Global.SMTPRequireTLS
@@ -800,6 +831,9 @@ type GlobalConfig struct {
 	SMTPAuthSecret           commoncfg.Secret       `yaml:"smtp_auth_secret,omitempty" json:"smtp_auth_secret,omitempty"`
 	SMTPAuthSecretFile       string                 `yaml:"smtp_auth_secret_file,omitempty" json:"smtp_auth_secret_file,omitempty"`
 	SMTPAuthIdentity         string                 `yaml:"smtp_auth_identity,omitempty" json:"smtp_auth_identity,omitempty"`
+	SMTPAuthToken            commoncfg.Secret       `yaml:"smtp_auth_token,omitempty" json:"smtp_auth_token,omitempty"`
+	SMTPAuthTokenFile        string                 `yaml:"smtp_auth_token_file,omitempty" json:"smtp_auth_token_file,omitempty"`
+	SMTPOAuth2               *commoncfg.OAuth2      `yaml:"smtp_oauth2,omitempty" json:"smtp_oauth2,omitempty"`
 	SMTPRequireTLS           bool                   `yaml:"smtp_require_tls" json:"smtp_require_tls,omitempty"`
 	SMTPTLSConfig            *commoncfg.TLSConfig   `yaml:"smtp_tls_config,omitempty" json:"smtp_tls_config,omitempty"`
 	SMTPForceImplicitTLS     *bool                  `yaml:"smtp_force_implicit_tls,omitempty" json:"smtp_force_implicit_tls,omitempty"`
