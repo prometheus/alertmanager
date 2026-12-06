@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/template"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -55,19 +54,6 @@ import (
 	"github.com/prometheus/alertmanager/tracing"
 )
 
-// containsTemplating checks if the string contains template syntax.
-func containsTemplating(s string) (bool, error) {
-	if !strings.Contains(s, "{{") {
-		return false, nil
-	}
-	// If it contains template syntax, validate it's actually a valid templ.
-	_, err := template.New("").Parse(s)
-	if err != nil {
-		return true, err
-	}
-	return true, nil
-}
-
 // SecretTemplateURL is a Secret string that represents a URL which may contain
 // Go template syntax. Unlike SecretURL, it allows templated values and only
 // validates non-templated URLs at unmarshal time.
@@ -99,7 +85,7 @@ func (s *SecretTemplateURL) UnmarshalYAML(unmarshal func(any) error) error {
 	}
 
 	// Check if the URL contains template syntax
-	isTemplated, err := containsTemplating(urlStr)
+	isTemplated, err := amcommoncfg.ContainsTemplating(urlStr)
 	if err != nil {
 		return fmt.Errorf("invalid template syntax: %w", err)
 	}
