@@ -75,8 +75,10 @@ global:
   [ smtp_from: <tmpl_string> ]
   # The default SMTP smarthost used for sending emails, including port number.
   # Port number usually is 25, or 587 for SMTP over TLS (sometimes referred to as STARTTLS).
-  # By default, port 465 uses implicit TLS and other ports use STARTTLS when smtp_require_tls is true.
-  # smtp_force_implicit_tls can override the port-based behavior.
+  # By default, port 465 uses implicit TLS regardless of smtp_require_tls.
+  # Other ports use STARTTLS only when smtp_require_tls is true.
+  # smtp_force_implicit_tls overrides this: true uses implicit TLS on any port,
+  # and false disables implicit TLS even on port 465; STARTTLS then depends on smtp_require_tls.
   # Example: smtp.example.org:587
   [ smtp_smarthost: <string> ]
   # The default hostname to identify to the SMTP server.
