@@ -236,8 +236,13 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 		for _, cfg := range receiver.MattermostConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
-		for _, cfg := range receiver.IncidentioConfigs {
-			cfg.HTTPConfig.SetDirectory(baseDir)
+		for _, iio := range receiver.IncidentioConfigs {
+			// A receiver without its own http_config shares the global one,
+			// which is already resolved above. Resolving it again would join
+			// a relative base directory twice.
+			if iio.HTTPConfig != cfg.Global.HTTPConfig {
+				iio.HTTPConfig.SetDirectory(baseDir)
+			}
 		}
 	}
 
