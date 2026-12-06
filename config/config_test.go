@@ -72,6 +72,31 @@ event_recorder:
 	require.Equal(t, "/etc/alertmanager/pipeline-token", auth.CredentialsFile)
 }
 
+func TestResolveFilepathsIncidentioHTTPConfig(t *testing.T) {
+	cfg, err := Load(`
+route:
+  receiver: default
+receivers:
+- name: default
+  incidentio_configs:
+  - url: https://api.incident.io/v2/alert_events/alertmanager/abc
+    http_config:
+      authorization:
+        credentials_file: incidentio-token
+      tls_config:
+        ca_file: ca.pem
+`)
+	require.NoError(t, err)
+	require.Len(t, cfg.Receivers, 1)
+	require.Len(t, cfg.Receivers[0].IncidentioConfigs, 1)
+
+	resolveFilepaths("/etc/alertmanager", cfg)
+	httpConfig := cfg.Receivers[0].IncidentioConfigs[0].HTTPConfig
+	require.NotNil(t, httpConfig.Authorization)
+	require.Equal(t, "/etc/alertmanager/incidentio-token", httpConfig.Authorization.CredentialsFile)
+	require.Equal(t, "/etc/alertmanager/ca.pem", httpConfig.TLSConfig.CAFile)
+}
+
 func TestDefaultReceiverExists(t *testing.T) {
 	in := `
 route:

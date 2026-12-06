@@ -236,6 +236,9 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 		for _, cfg := range receiver.MattermostConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
+		for _, cfg := range receiver.IncidentioConfigs {
+			cfg.HTTPConfig.SetDirectory(baseDir)
+		}
 	}
 
 	for i := range cfg.EventRecorder.FileOutputs {
