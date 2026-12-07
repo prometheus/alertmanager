@@ -8,13 +8,15 @@ BUILD_DEPS = \
 	tsconfig.json \
 	vite.config.mjs
 
+include ../container.mk
+
 node_modules: package.json package-lock.json
 	@echo ">> installing Mantine UI dependencies"
-	npm ci
+	$(NPM) ci
 
 .PHONY: generate
 generate: node_modules
-	npm run generate
+	$(NPM) run generate
 
 .PHONY: assets
 assets: generate
@@ -28,16 +30,16 @@ build: ../app/dist/mantine/.build_stamp
 ../app/dist/mantine/.build_stamp: $(SRC_FILES) $(BUILD_DEPS)
 	@echo ">> building Mantine UI"
 	$(MAKE) node_modules
-	npm run build
+	$(NPM) run build
 	@touch ../app/dist/mantine/.build_stamp
 
 .PHONY: test
 test: node_modules
-	npm run vitest
+	$(NPM) run vitest
 
 .PHONY: lint
 lint: node_modules
-	npm run check
+	$(NPM) run check
 
 .PHONY: clean
 clean:
