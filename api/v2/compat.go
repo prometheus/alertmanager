@@ -14,7 +14,6 @@
 package v2
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -198,26 +197,17 @@ func AlertToOpenAPIAlert(source *alert.Alert, status alert.AlertStatus, receiver
 	return aa
 }
 
-// OpenAPIAlertsToAlerts converts open_api_models.PostableAlerts to
-// []prometheus_model.Alert. The result still has to be normalized and
-// validated before being turned into internal alerts with alert.New,
-// which then copies each alert into its own memory space.
-func OpenAPIAlertsToAlerts(ctx context.Context, apiAlerts open_api_models.PostableAlerts) []prometheus_model.Alert {
-	_, span := tracer.Start(ctx, "OpenAPIAlertsToAlerts")
-	defer span.End()
-
-	alerts := make([]prometheus_model.Alert, 0, len(apiAlerts))
-	for _, apiAlert := range apiAlerts {
-		alerts = append(alerts, prometheus_model.Alert{
-			Labels:       APILabelSetToModelLabelSet(apiAlert.Labels),
-			Annotations:  APILabelSetToModelLabelSet(apiAlert.Annotations),
-			StartsAt:     time.Time(apiAlert.StartsAt),
-			EndsAt:       time.Time(apiAlert.EndsAt),
-			GeneratorURL: string(apiAlert.GeneratorURL),
-		})
+// OpenAPIAlertToAlert converts *open_api_models.PostableAlert to
+// prometheus_model.Alert. The result still has to be normalized and validated
+// before being turned into an internal alert with alert.New.
+func OpenAPIAlertToAlert(apiAlert *open_api_models.PostableAlert) prometheus_model.Alert {
+	return prometheus_model.Alert{
+		Labels:       APILabelSetToModelLabelSet(apiAlert.Labels),
+		Annotations:  APILabelSetToModelLabelSet(apiAlert.Annotations),
+		StartsAt:     time.Time(apiAlert.StartsAt),
+		EndsAt:       time.Time(apiAlert.EndsAt),
+		GeneratorURL: string(apiAlert.GeneratorURL),
 	}
-
-	return alerts
 }
 
 // ModelLabelSetToAPILabelSet converts prometheus_model.LabelSet to open_api_models.LabelSet.
