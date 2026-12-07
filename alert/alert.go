@@ -14,7 +14,6 @@
 package alert
 
 import (
-	"cmp"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -85,36 +84,38 @@ func (a *Alert) Clone() Alert {
 	}
 }
 
-// Merge merges the timespan of two alerts based and overwrites annotations
-// based on the authoritative timestamp.  A new alert is returned, the labels
-// are assumed to be equal.
-func (a *Alert) Merge(o *Alert) *Alert {
-	// Let o always be the younger alert.
-	if o.UpdatedAt.Before(a.UpdatedAt) {
-		return o.Merge(a)
+// MergeFrom merges the timespan of o into a in place and overwrites
+// annotations based on the authoritative timestamp. The labels are assumed to
+// be equal. The argument o is never modified, so it may be a shared alert held
+// in a store while a is a newly constructed alert owned by the caller.
+func (a *Alert) MergeFrom(o *Alert, now time.Time) {
+	// Let a always hold the younger alert and o the older one.
+	if a.UpdatedAt.Before(o.UpdatedAt) {
+		older := *a
+		*a = o.Clone()
+		o = &older
 	}
 
-	res := o.Clone()
-	res.notificationHash = cmp.Or(res.notificationHash, atomic.LoadUint64(&a.notificationHash))
+	if a.notificationHash == 0 {
+		a.notificationHash = atomic.LoadUint64(&o.notificationHash)
+	}
 
 	// Always pick the earliest starting time.
-	if a.StartsAt.Before(o.StartsAt) {
-		res.StartsAt = a.StartsAt
+	if o.StartsAt.Before(a.StartsAt) {
+		a.StartsAt = o.StartsAt
 	}
 
-	if o.Resolved() {
+	if a.ResolvedAt(now) {
 		// The latest explicit resolved timestamp wins if both alerts are effectively resolved.
-		if a.Resolved() && a.EndsAt.After(o.EndsAt) {
-			res.EndsAt = a.EndsAt
+		if o.ResolvedAt(now) && o.EndsAt.After(a.EndsAt) {
+			a.EndsAt = o.EndsAt
 		}
 	} else {
 		// A non-timeout timestamp always rules if it is the latest.
-		if a.EndsAt.After(o.EndsAt) && !a.Timeout {
-			res.EndsAt = a.EndsAt
+		if o.EndsAt.After(a.EndsAt) && !o.Timeout {
+			a.EndsAt = o.EndsAt
 		}
 	}
-
-	return &res
 }
 
 // Validate checks a model.Alert like model.Alert.Validate, but validates label

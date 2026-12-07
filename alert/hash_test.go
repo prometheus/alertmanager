@@ -132,7 +132,7 @@ func TestNotificationHashCopyAndMerge(t *testing.T) {
 	require.Equal(t, want, older.NotificationHash())
 
 	// A copy taken after the first use carries the cached value, one taken
-	// before computes its own. Merge preserves the cached value from either
+	// before computes its own. MergeFrom preserves the cached value from either
 	// side.
 	cached := older.Clone()
 	cached.EndsAt = now.Add(time.Minute)
@@ -140,16 +140,18 @@ func TestNotificationHashCopyAndMerge(t *testing.T) {
 	fresh := younger.Clone()
 	require.Zero(t, fresh.notificationHash)
 
-	mergedOld := older.Merge(younger)
+	mergedOld := older.Clone()
+	mergedOld.MergeFrom(younger, now)
 	require.Equal(t, want, mergedOld.notificationHash)
-	mergedYoung := younger.Merge(older)
+	mergedYoung := younger.Clone()
+	mergedYoung.MergeFrom(older, now)
 	require.Equal(t, want, mergedYoung.notificationHash)
 
-	for _, a := range []*Alert{older, younger, &cached, &fresh, mergedOld, mergedYoung} {
+	for _, a := range []*Alert{older, younger, &cached, &fresh, &mergedOld, &mergedYoung} {
 		require.Equal(t, want, a.NotificationHash())
 	}
 
-	// Concurrent NotificationHash, Clone, and Merge must not race.
+	// Concurrent NotificationHash, Clone, and MergeFrom must not race.
 	t.Run("synctest", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now}, now.Add(-time.Minute), false)
@@ -161,8 +163,12 @@ func TestNotificationHashCopyAndMerge(t *testing.T) {
 			go func() {
 				c := a.Clone()
 				require.Equal(t, want, c.NotificationHash())
-				require.Equal(t, want, a.Merge(b).NotificationHash())
-				require.Equal(t, want, b.Merge(a).NotificationHash())
+				m1 := a.Clone()
+				m1.MergeFrom(b, now)
+				require.Equal(t, want, m1.NotificationHash())
+				m2 := b.Clone()
+				m2.MergeFrom(a, now)
+				require.Equal(t, want, m2.NotificationHash())
 			}()
 			synctest.Wait()
 		})
@@ -183,8 +189,12 @@ func TestNotificationHashCopyAndMerge(t *testing.T) {
 				<-start
 				c := a.Clone()
 				require.Equal(t, want, c.NotificationHash())
-				require.Equal(t, want, a.Merge(b).NotificationHash())
-				require.Equal(t, want, b.Merge(a).NotificationHash())
+				m1 := a.Clone()
+				m1.MergeFrom(b, now)
+				require.Equal(t, want, m1.NotificationHash())
+				m2 := b.Clone()
+				m2.MergeFrom(a, now)
+				require.Equal(t, want, m2.NotificationHash())
 			})
 			close(start)
 			wg.Wait()

@@ -172,11 +172,15 @@ func TestAlertMerge(t *testing.T) {
 
 	for i, p := range pairs {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			if res := p.A.Merge(p.B); !reflect.DeepEqual(p.Res, res) {
-				t.Errorf("unexpected merged alert %#v", res)
+			b := p.B.Clone()
+			b.MergeFrom(p.A, now)
+			if !reflect.DeepEqual(p.Res, &b) {
+				t.Errorf("unexpected merged alert %#v", &b)
 			}
-			if res := p.B.Merge(p.A); !reflect.DeepEqual(p.Res, res) {
-				t.Errorf("unexpected merged alert %#v", res)
+			a := p.A.Clone()
+			a.MergeFrom(p.B, now)
+			if !reflect.DeepEqual(p.Res, &a) {
+				t.Errorf("unexpected merged alert %#v", &a)
 			}
 		})
 	}
@@ -321,14 +325,41 @@ func TestAlertFingerprint(t *testing.T) {
 		t.Fatalf("LabelSet: got %v, want %v", got, want)
 	}
 
-	// The fingerprint is carried over by Merge, whichever side is younger.
+	// The fingerprint is carried over by MergeFrom, whichever side is younger.
 	now := time.Now()
 	older := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now}, now.Add(-time.Minute), false)
 	younger := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour)}, now, false)
-	if got := older.Merge(younger).Fingerprint(); got != want {
+	o := older.Clone()
+	o.MergeFrom(younger, now)
+	if got := o.Fingerprint(); got != want {
 		t.Fatalf("merge (older receiver): got %v, want %v", got, want)
 	}
-	if got := younger.Merge(older).Fingerprint(); got != want {
+	y := younger.Clone()
+	y.MergeFrom(older, now)
+	if got := y.Fingerprint(); got != want {
 		t.Fatalf("merge (younger receiver): got %v, want %v", got, want)
 	}
+}
+
+func BenchmarkAlertMerge(b *testing.B) {
+	labels := model.LabelSet{"alertname": "test", "instance": "a"}
+	now := time.Now()
+	older := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour)}, now.Add(-time.Minute), false)
+	_ = older.NotificationHash()
+	younger := New(model.Alert{Labels: labels, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(2 * time.Hour)}, now, false)
+
+	b.Run("older_into_younger", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			y := younger.Clone()
+			y.MergeFrom(older, now)
+		}
+	})
+	b.Run("younger_into_older", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			o := older.Clone()
+			o.MergeFrom(younger, now)
+		}
+	})
 }
