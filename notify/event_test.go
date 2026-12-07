@@ -52,6 +52,24 @@ func TestNotifyReasonToEvent(t *testing.T) {
 	}
 }
 
+// TestGroupAlerts asserts each alert in the group is listed once, and that a
+// muted alert delivered as resolved by a mute_action close is listed as
+// delivered rather than as the still-firing original.
+func TestGroupAlerts(t *testing.T) {
+	visible, muted := firingAlert("visible"), firingAlert("muted")
+
+	// An ordinary flush: the delivered alerts and the muted ones are disjoint.
+	require.Equal(t, []*alert.Alert{visible, muted},
+		groupAlerts([]*alert.Alert{visible}, []*alert.Alert{muted}))
+
+	// A muted group being closed: the delivered alerts are the muted ones.
+	ended := endedAt([]*alert.Alert{muted}, utcNow())
+	got := groupAlerts(ended, []*alert.Alert{muted})
+	require.Len(t, got, 1, "the muted alert is listed once")
+	require.Same(t, ended[0], got[0], "the delivered copy is the one listed")
+	require.True(t, got[0].Resolved())
+}
+
 // TestMutedAlertDetails asserts the events see the muted alerts in the same
 // fixed order the notification log records them in.
 func TestMutedAlertDetails(t *testing.T) {
