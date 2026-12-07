@@ -64,6 +64,9 @@ func (r RetryStage) Exec(ctx context.Context, l *slog.Logger, alerts ...*alert.A
 	if closing {
 		resolved := r.mutedGroupAsResolved(ctx)
 		if len(resolved) == 0 {
+			if r.keepsGroupClosed(ctx) {
+				ctx = withGroupClosed(ctx)
+			}
 			return ctx, alerts, nil
 		}
 		alerts = resolved
@@ -140,8 +143,22 @@ func (r RetryStage) mutedGroupAsResolved(ctx context.Context) []*alert.Alert {
 	}
 }
 
-// withGroupClosed records a delivered close in the context the notification log
-// is written from: nothing firing, every alert in the group resolved.
+// keepsGroupClosed reports whether a still-muted flush has to go on recording
+// the group as resolved. An integration that treats a mute as resolved was told
+// the group is over when it went quiet, or was never shown it, so rewriting the
+// entry with the alerts still firing would undo that close, and their real
+// resolution would later be read as a second one.
+func (r RetryStage) keepsGroupClosed(ctx context.Context) bool {
+	if !r.integration.TreatsMuteAsResolved() {
+		return false
+	}
+	reason, ok := NotificationReason(ctx)
+	return ok && reason == ReasonStillMuted
+}
+
+// withGroupClosed records a closed group in the context the notification log is
+// written from: nothing firing, every alert in the group resolved. It is used
+// when the close is delivered, and again on each still-muted rewrite after it.
 //
 // Only a group muting has emptied reaches this, so its alerts are exactly the
 // muted ones, whose hashes are already to hand and already sorted. The entry has

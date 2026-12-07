@@ -877,9 +877,17 @@ func TestRetry_TreatMuteAsResolvedClosesOnce(t *testing.T) {
 	require.ElementsMatch(t, []uint64{hashAlert(a), hashAlert(b)}, p.entry.ResolvedAlerts)
 	require.False(t, a.Resolved(), "the alerts in the group are left alone")
 
+	// The repeat interval elapses with the group still muted. The entry is
+	// rewritten so it does not expire, and has to keep the close it recorded.
+	delivered, reason, _ = p.flush(base.Add(2*time.Hour), a, b)
+	require.Equal(t, ReasonStillMuted, reason)
+	require.Empty(t, delivered, "nothing is delivered while the group stays muted")
+	require.Empty(t, p.entry.FiringAlerts, "the rewrite must not reopen the group")
+	require.ElementsMatch(t, []uint64{hashAlert(a), hashAlert(b)}, p.entry.ResolvedAlerts)
+
 	// They now resolve for real. The close went out when the group went quiet,
 	// so there is nothing left to say.
-	delivered, reason, _ = p.flush(base.Add(2*time.Minute), aResolved, bResolved)
+	delivered, reason, _ = p.flush(base.Add(2*time.Hour+time.Minute), aResolved, bResolved)
 	require.Equal(t, ReasonDoNotNotify, reason,
 		"the group was closed already, got %q", reason)
 	require.Empty(t, delivered, "the receiver must not be told a second time")
