@@ -258,7 +258,7 @@ func (n *DedupStage) Exec(ctx context.Context, _ *slog.Logger, alerts ...*alert.
 
 	// When ReasonStillMuted, nflog is updated, but there are no alerts to deliver.
 	if updateReason == ReasonStillMuted {
-		span.AddEvent("notify.DedupStage.Exec nflog needs update, nothing to deliver")
+		tracing.EventDedupStillMuted(span)
 		return ctx, nil, nil
 	}
 
