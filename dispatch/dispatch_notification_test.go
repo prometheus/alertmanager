@@ -144,7 +144,7 @@ func newTestNotificationPipeline(t *testing.T) (notify.Stage, *notificationRecor
 		recorder,
 		notify.NewDedupStage(&integration, log, receiver),
 		notify.NewRetryStage(integration, "team", metrics, eventrecorder.NopRecorder()),
-		notify.NewSetNotifiesStage(log, receiver, flags),
+		notify.NewSetNotifiesStage(log, receiver),
 	}}, recorder
 }
 
