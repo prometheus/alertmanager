@@ -107,6 +107,11 @@ type Options struct {
 	// Lifecycle receives lifecycle notifications. A nil value disables them.
 	Lifecycle LifecycleNotifier
 
+	// StateStore keeps the snapshots of the notification log and the
+	// silences instead of the files in DataDir. A nil value keeps them in
+	// DataDir. DataDir is still required and created.
+	StateStore StateStore
+
 	// Reload triggers a configuration reload each time it receives a
 	// value. The binary translates SIGHUP into sends on this channel;
 	// callers can also drive reloads programmatically. A nil channel
