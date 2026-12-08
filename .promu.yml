@@ -1,6 +1,6 @@
 go:
     # Whenever the Go version is updated here,
-    # .github/workflows/ci.yml and ui/app/Makefile should also be updated.
+    # .github/workflows/ci.yml and ui/container.mk should also be updated.
     version: 1.27
 repository:
     path: github.com/prometheus/alertmanager

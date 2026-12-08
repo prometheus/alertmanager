@@ -17,11 +17,9 @@ import (
 	"errors"
 	"log/slog"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/nflog/nflogpb"
+	"github.com/prometheus/alertmanager/tracing"
 )
 
 // SetNotifiesStage sets the notification information about passed alerts. The
@@ -47,11 +45,7 @@ func (n SetNotifiesStage) Exec(ctx context.Context, l *slog.Logger, alerts ...*a
 		return ctx, nil, errors.New("group key missing")
 	}
 
-	ctx, span := tracer.Start(ctx, "notify.SetNotifiesStage.Exec",
-		trace.WithAttributes(attribute.String("alerting.group.key", gkey)),
-		trace.WithAttributes(attribute.Int("alerting.alerts.count", len(alerts))),
-		trace.WithSpanKind(trace.SpanKindInternal),
-	)
+	ctx, span := tracer.StartSetNotifiesStage(ctx, gkey, len(alerts))
 	defer span.End()
 
 	firing, ok := FiringAlerts(ctx)
@@ -73,11 +67,7 @@ func (n SetNotifiesStage) Exec(ctx context.Context, l *slog.Logger, alerts ...*a
 	// In hash order, so that an unchanged group produces the same entry.
 	muted, _ := sortedMutedAlerts(ctx)
 
-	span.SetAttributes(
-		attribute.Int("alerting.alerts.firing.count", len(firing)),
-		attribute.Int("alerting.alerts.resolved.count", len(resolved)),
-		attribute.Int("alerting.alerts.muted.count", len(muted)),
-	)
+	tracing.SetNotifiesCounts(span, len(firing), len(resolved), len(muted))
 
 	// Extract receiver data from context if present (it's ok for it to be nil).
 	store, _ := NflogStore(ctx)

@@ -16,15 +16,14 @@ package inhibit
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/oklog/run"
 	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/prometheus/alertmanager/alert"
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
@@ -80,7 +79,8 @@ func NewInhibitor(ap provider.Alerts, rs []amcommoncfg.InhibitRule, logger *slog
 }
 
 func (ih *Inhibitor) run(ctx context.Context) {
-	initalAlerts, it := ih.alerts.SlurpAndSubscribe("inhibitor")
+	initalAlerts, its := ih.alerts.SlurpAndSubscribe("inhibitor", 1)
+	it := its[0]
 	defer it.Close()
 
 	for _, a := range initalAlerts {
@@ -108,21 +108,13 @@ func (ih *Inhibitor) run(ctx context.Context) {
 }
 
 func (ih *Inhibitor) processAlert(ctx context.Context, a *alert.Alert) {
-	_, span := tracer.Start(ctx, "inhibit.Inhibitor.processAlert",
-		trace.WithAttributes(
-			attribute.String("alerting.alert.name", a.Name()),
-			attribute.String("alerting.alert.fingerprint", a.Fingerprint().String()),
-		),
-		trace.WithSpanKind(trace.SpanKindInternal),
-	)
+	_, span := tracer.StartInhibitorProcessAlert(ctx, a)
 	defer span.End()
 
 	// Update the inhibition rules' cache.
 	for _, r := range ih.rules {
 		if r.SourceMatchers.Matches(a.Labels) {
-			attr := attribute.String("alerting.inhibit_rule.name", r.Name)
-			span.AddEvent("alert matched rule source", trace.WithAttributes(attr))
-			span.SetAttributes(attr)
+			tracing.EventInhibitRuleSourceMatched(span, r.Name)
 			r.cache.set(a)
 		}
 	}
@@ -178,10 +170,7 @@ func (ih *Inhibitor) Stop() {
 func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
 	fp := lset.Fingerprint()
 
-	_, span := tracer.Start(ctx, "inhibit.Inhibitor.Mutes",
-		trace.WithAttributes(attribute.String("alerting.alert.fingerprint", fp.String())),
-		trace.WithSpanKind(trace.SpanKindInternal),
-	)
+	_, span := tracer.StartInhibitorMutes(ctx, fp)
 	defer span.End()
 
 	var inhibitedBy []string
@@ -199,24 +188,15 @@ func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
 			// If target side of rule doesn't match, we don't need to look any further.
 			continue
 		}
-		span.AddEvent("alert matched rule target",
-			trace.WithAttributes(
-				attribute.String("alerting.inhibit_rule.name", r.Name),
-			),
-		)
+		tracing.EventInhibitRuleTargetMatched(span, r.Name)
 		// If we are here, the target side matches. If the source side matches, too, we
 		// need to exclude inhibiting alerts for which the same is true.
 		if inhibitedByFP, eq := r.hasEqual(lset.LabelSet, r.SourceMatchers.Matches(lset.LabelSet), now); eq {
 			inhibitedBy = append(inhibitedBy, inhibitedByFP.String())
-			span.AddEvent("alert inhibited",
-				trace.WithAttributes(
-					attribute.String("alerting.inhibit_rule.source.fingerprint", inhibitedByFP.String()),
-				),
-			)
-
+			tracing.EventInhibited(span, inhibitedByFP)
 			ih.recorder.RecordEvent(ctx, func() eventrecorder.EventData {
 				return eventrecorder.NewInhibitionMutedAlertEvent(
-					[]eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(r.Name, r.SourceMatchers, r.TargetMatchers, r.Equal)},
+					r.event,
 					fp, lset.LabelSet,
 					[]model.Fingerprint{inhibitedByFP},
 				)
@@ -224,7 +204,7 @@ func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
 			return true
 		}
 	}
-	span.AddEvent("alert not inhibited")
+	tracing.EventNotInhibited(span)
 
 	return false
 }
@@ -243,12 +223,14 @@ type InhibitRule struct {
 	// The set of Filters which define the group of target alerts (which are
 	// inhibited by the source alerts).
 	TargetMatchers labels.Matchers
-	// A set of label names whose label values need to be identical in source and
-	// target alerts in order for the inhibition to take effect.
-	Equal map[model.LabelName]struct{}
+	// The label names whose values need to be identical in source and target
+	// alerts in order for the inhibition to take effect, sorted.
+	Equal []model.LabelName
 
 	// Cache of alerts matching source labels.
 	cache *cache
+	// Snapshot of the rule for the event recorder.
+	event []eventrecorder.InhibitRule
 }
 
 // NewInhibitRule returns a new InhibitRule based on a configuration definition.
@@ -300,10 +282,12 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 	// We append the new-style matchers. This can be simplified once the deprecated matcher syntax is removed.
 	targetm = append(targetm, cr.TargetMatchers...)
 
-	equal := map[model.LabelName]struct{}{}
-	for _, ln := range cr.Equal {
-		equal[model.LabelName(ln)] = struct{}{}
+	equal := make([]model.LabelName, len(cr.Equal))
+	for i, ln := range cr.Equal {
+		equal[i] = model.LabelName(ln)
 	}
+	slices.Sort(equal)
+	equal = slices.Compact(equal)
 
 	return &InhibitRule{
 		Name:           cr.Name,
@@ -311,6 +295,7 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 		TargetMatchers: targetm,
 		Equal:          equal,
 		cache:          newCache(equal),
+		event:          []eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(cr.Name, sourcem, targetm, equal)},
 	}
 }
 
