@@ -3,39 +3,11 @@
 ELM_FILES = $(shell find src -iname *.elm)
 # If JUNIT_DIR is set, the tests are executed with the JUnit reporter and the result is stored in the given directory.
 JUNIT_DIR           ?=
-DOCKER              ?=
 OPENAPI_GEN_IMAGE   ?= docker.io/openapitools/openapi-generator-cli:v3.3.4
-UI_BUILD_IMAGE      ?= quay.io/prometheus/golang-builder:1.27-base #  Derived from ../../.promu.yml.
-CA_BUNDLE           ?=
 
-ifeq ($(DOCKER),)
-  # Run locally.
-  NPM = npm
-  NPX = npx
-  CONTAINER_RUNTIME = docker # Runtime is needed, since src/Data requires the OPENAPI_GEN_IMAGE.
-  USER_ARGS = --user $(shell id -u):$(shell id -g)
-else
-  # Run npm and npx inside container runtime.
-	# `USER_ARGS` prevents creation of root-owned files.
-  ifeq ($(DOCKER),podman)
-    USER_ARGS = --userns=keep-id --user $(shell id -u):$(shell id -g)
-  else
-    USER_ARGS = --user $(shell id -u):$(shell id -g)
-  endif
-  CA_BUNDLE_ARGS = $(if $(CA_BUNDLE),--volume $(CA_BUNDLE):/etc/ssl/certs/ca-certificates.crt:ro \
-    --env NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt)
-  DOCKER_RUN = $(DOCKER) run --rm -i \
-    --entrypoint "" \
-    -v "$(CURDIR):/app" \
-    -w /app \
-    $(USER_ARGS) \
-    --env HOME=/tmp \
-    $(CA_BUNDLE_ARGS) \
-    $(UI_BUILD_IMAGE)
-  NPM = $(DOCKER_RUN) npm
-  NPX = $(DOCKER_RUN) npx
-  CONTAINER_RUNTIME = $(DOCKER)
-endif
+include ../container.mk
+# Needed even without DOCKER, since src/Data requires the OPENAPI_GEN_IMAGE.
+CONTAINER_RUNTIME   = $(or $(DOCKER),docker)
 
 .PHONY: all
 all: src/Data build test
@@ -72,8 +44,8 @@ ifeq ($(DOCKER),)
 else
 	$(DOCKER) run --rm -it \
 	  --entrypoint "" \
-	  -v "$(CURDIR):/app" \
-	  -w /app \
+	  -v "$(UI_DIR):/ui" \
+	  -w /ui/$(notdir $(CURDIR)) \
 	  -p 8000:8000 \
 	  $(USER_ARGS) \
 	  $(CA_BUNDLE_ARGS) \

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the Node protoc-gen-es plugin in the UI build container when buf runs on
+# the host. DOCKER_RUN is set by the generate target; see ../../container.mk.
+eval "exec $DOCKER_RUN node_modules/.bin/protoc-gen-es"
