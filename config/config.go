@@ -187,7 +187,17 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 	}
 
 	cfg.Global.HTTPConfig.SetDirectory(baseDir)
+	if cfg.Global.SMTPOAuth2 != nil {
+		cfg.Global.SMTPOAuth2.SetDirectory(baseDir)
+	}
 	for _, receiver := range cfg.Receivers {
+		for _, ec := range receiver.EmailConfigs {
+			// Configs inheriting the global OAuth 2.0 settings share the
+			// pointer, which has already been resolved above.
+			if ec.OAuth2 != nil && ec.OAuth2 != cfg.Global.SMTPOAuth2 {
+				ec.OAuth2.SetDirectory(baseDir)
+			}
+		}
 		for _, cfg := range receiver.OpsGenieConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}

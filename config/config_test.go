@@ -2114,3 +2114,35 @@ receivers:
 `)
 	require.EqualError(t, err, "smtp_oauth2: oauth2 token_url must be configured")
 }
+
+func TestEmailOAuth2FilesResolvedAgainstConfigDir(t *testing.T) {
+	cfg, err := Load(`
+global:
+  smtp_smarthost: 'localhost:587'
+  smtp_from: 'alertmanager@example.org'
+  smtp_auth_username: 'user@example.org'
+  smtp_oauth2:
+    client_id: 'global-client'
+    client_secret_file: 'global-secret'
+    token_url: 'https://login.example.org/token'
+route:
+  receiver: 'mail'
+receivers:
+- name: 'mail'
+  email_configs:
+  - to: 'one@example.org'
+  - to: 'two@example.org'
+    auth_username: 'user2@example.org'
+    oauth2:
+      client_id: 'local-client'
+      client_secret_file: 'local-secret'
+      token_url: 'https://login.example.org/local-token'
+`)
+	require.NoError(t, err)
+
+	resolveFilepaths("conf", cfg)
+	ecs := cfg.Receivers[0].EmailConfigs
+	require.Equal(t, "conf/global-secret", cfg.Global.SMTPOAuth2.ClientSecretFile)
+	require.Equal(t, "conf/global-secret", ecs[0].OAuth2.ClientSecretFile)
+	require.Equal(t, "conf/local-secret", ecs[1].OAuth2.ClientSecretFile)
+}
