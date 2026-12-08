@@ -16,7 +16,13 @@ node_modules: package.json package-lock.json
 
 .PHONY: generate
 generate: node_modules
-	$(NPM) run generate
+ifeq ($(DOCKER),)
+	npm run generate
+else
+	# buf is a Go tool and runs on the host; only its Node plugin runs in the container.
+	PATH="$(CURDIR)/container-bin:$$PATH" DOCKER_RUN='$(DOCKER_RUN)' \
+	  go tool -modfile=../../internal/tools/go.mod buf generate --template buf.gen.yaml
+endif
 
 .PHONY: assets
 assets: generate
