@@ -159,6 +159,15 @@ func EventDedupNeedsUpdate(span trace.Span) {
 	}
 }
 
+// EventDedupStillMuted records that notify.DedupStage.Exec decided the
+// notification log needs an update for a group that stays muted, with nothing
+// to deliver.
+func EventDedupStillMuted(span trace.Span) {
+	if span.IsRecording() {
+		span.AddEvent("notify.DedupStage.Exec nflog needs update, nothing to deliver")
+	}
+}
+
 // SetNotifyRecoverable records whether a failed notify.Integration.Notify
 // may be retried.
 func SetNotifyRecoverable(span trace.Span, recoverable bool) {

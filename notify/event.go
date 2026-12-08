@@ -35,6 +35,21 @@ func extractAlertGroupInfo(ctx context.Context) eventrecorder.AlertGroup {
 	)
 }
 
+// mutedAlertDetails returns the alerts a mute stage removed from the pipeline,
+// in hash order so that an unchanged muted set always produces the same event.
+func mutedAlertDetails(ctx context.Context) []*alert.Alert {
+	hashes, muted := sortedMutedAlerts(ctx)
+	if len(hashes) == 0 {
+		return nil
+	}
+
+	result := make([]*alert.Alert, 0, len(hashes))
+	for _, hash := range hashes {
+		result = append(result, muted[hash])
+	}
+	return result
+}
+
 func alertDetailsByHash(alerts []*alert.Alert) map[uint64]*alert.Alert {
 	result := make(map[uint64]*alert.Alert, len(alerts))
 	for _, alrt := range alerts {
@@ -86,23 +101,38 @@ func notifyReasonToEvent(reason NotifyReason) eventrecorder.NotificationReason {
 	}
 }
 
+// groupAlerts returns every alert in the group once: the ones delivered,
+// followed by the muted ones that were not. When a muted group is closed, the
+// delivered alerts are the muted ones, possibly given an end by mute_action, so
+// the delivered copy is kept and the muted original is left out.
+func groupAlerts(delivered, muted []*alert.Alert) []*alert.Alert {
+	seen := alertDetailsByHash(delivered)
+	all := make([]*alert.Alert, 0, len(delivered)+len(muted))
+	all = append(all, delivered...)
+	for _, a := range muted {
+		if _, ok := seen[hashAlert(a)]; !ok {
+			all = append(all, a)
+		}
+	}
+	return all
+}
+
 func newNotificationEvent(ctx context.Context, alerts []*alert.Alert, integration Integration) eventrecorder.EventData {
 	notifyReason, _ := NotificationReason(ctx)
 	repeatInterval, _ := RepeatInterval(ctx)
 	flushID, _ := FlushID(ctx)
 	firingHashes, _ := FiringAlerts(ctx)
 	resolvedHashes, _ := ResolvedAlerts(ctx)
-	details := alertDetailsByHash(alerts)
-	muted, _ := mutedAlertDetails(ctx)
-	allAlerts := make([]*alert.Alert, 0, len(alerts)+len(muted))
-	allAlerts = append(allAlerts, alerts...)
-	allAlerts = append(allAlerts, muted...)
+	// The two halves of the group: the alerts the receiver was shown, and the
+	// alerts a mute stage removed from the pipeline.
+	visibleDetails := alertDetailsByHash(alerts)
+	mutedDetails := mutedAlertDetails(ctx)
 
 	return eventrecorder.NewNotificationEvent(eventrecorder.Notification{
-		Alerts:         groupedAlertsWithDetails(allAlerts),
-		FiringAlerts:   groupedAlertReferences(alertDetailsForHashes(details, firingHashes)),
-		ResolvedAlerts: groupedAlertReferences(alertDetailsForHashes(details, resolvedHashes)),
-		MutedAlerts:    groupedAlertReferences(muted),
+		Alerts:         groupedAlertsWithDetails(groupAlerts(alerts, mutedDetails)),
+		FiringAlerts:   groupedAlertReferences(alertDetailsForHashes(visibleDetails, firingHashes)),
+		ResolvedAlerts: groupedAlertReferences(alertDetailsForHashes(visibleDetails, resolvedHashes)),
+		MutedAlerts:    groupedAlertReferences(mutedDetails),
 		Group:          extractAlertGroupInfo(ctx),
 		RepeatInterval: repeatInterval,
 		Reason:         notifyReasonToEvent(notifyReason),
