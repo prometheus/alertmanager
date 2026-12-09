@@ -47,6 +47,7 @@ type apiProps struct {
 type createPostRequest struct {
 	ChannelID string   `json:"channel_id"`
 	Message   string   `json:"message,omitempty"`
+	Type      string   `json:"type,omitempty"`
 	Props     apiProps `json:"props"`
 }
 
@@ -113,6 +114,7 @@ func (n *Notifier) notifyAPI(ctx context.Context, data *template.Data) notify.No
 	res, verdict := n.doAPIRequest(ctx, http.MethodPost, base+postsPath, createPostRequest{
 		ChannelID: n.conf.ChannelID,
 		Message:   req.Text,
+		Type:      req.Type,
 		Props:     props,
 	})
 	if verdict.Err() != nil {

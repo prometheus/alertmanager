@@ -269,3 +269,32 @@ func TestMattermostAPIIgnoredFieldsAndRateLimit(t *testing.T) {
 		require.True(t, verdict.ShouldRetry())
 	})
 }
+
+func TestMattermostAPIPostType(t *testing.T) {
+	t.Parallel()
+
+	t.Run("configured type is sent when creating the post", func(t *testing.T) {
+		t.Parallel()
+		srv, requests := newAPITestServer(t, http.StatusCreated, `{"id":"post1","channel_id":"chan123"}`)
+		notifier := newAPITestNotifier(t, srv.URL, false)
+		notifier.conf.Type = "custom_alert"
+
+		require.NoError(t, notifier.Notify(newAPITestCtx(nil), testAlert()).Err())
+
+		reqs := requests()
+		require.Len(t, reqs, 1)
+		require.Equal(t, "custom_alert", reqs[0].body["type"])
+	})
+
+	t.Run("type is omitted when not configured", func(t *testing.T) {
+		t.Parallel()
+		srv, requests := newAPITestServer(t, http.StatusCreated, `{"id":"post1","channel_id":"chan123"}`)
+		notifier := newAPITestNotifier(t, srv.URL, false)
+
+		require.NoError(t, notifier.Notify(newAPITestCtx(nil), testAlert()).Err())
+
+		reqs := requests()
+		require.Len(t, reqs, 1)
+		require.NotContains(t, reqs[0].body, "type")
+	})
+}
