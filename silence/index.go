@@ -115,7 +115,7 @@ func (s *Silences) indexSilence(sil *pb.Silence) {
 func (s *Silences) reindexSilence(sil *pb.Silence) {
 	// Keep one entry per silence ID in s.vi so CountState, unfiltered Query,
 	// and GC do not see duplicate records for an updated silence.
-	for i := len(s.vi) - 1; i >= 0; i-- {
+	for i := range slices.Backward(s.vi) {
 		if s.vi[i].id == sil.Id {
 			s.vi = slices.Delete(s.vi, i, i+1)
 			break
