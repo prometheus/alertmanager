@@ -732,6 +732,10 @@ type aggrGroup struct {
 	// RouteLabels keeps the labels and only advances validUntil.
 	routeLabels    atomic.Pointer[renderedRouteLabels]
 	routeLabelsGen atomic.Uint64
+
+	// groupInfo caches the group snapshot for the event recorder, built on the
+	// first recorded event.
+	groupInfo atomic.Pointer[eventrecorder.AlertGroup]
 }
 
 // renderedRouteLabels is a cached route-label render. See aggrGroup.routeLabels.
@@ -769,10 +773,7 @@ func newAggrGroup(
 		flushIdx: 1,
 	}
 	ag.ctx, ag.cancel = context.WithCancel(ctx)
-
-	if id, err := uuid.NewRandom(); err == nil {
-		ag.ctx = notify.WithAggrGroupID(ag.ctx, id.String())
-	}
+	ag.ctx = notify.WithGroupInfo(ag.ctx, ag.alertGroupInfo)
 
 	ag.logger = logger.With("aggrGroup", ag.GroupKey())
 
@@ -966,7 +967,6 @@ func (ag *aggrGroup) run(nf notifyFunc) {
 			ctx = notify.WithMuteTimeIntervals(ctx, ag.opts.MuteTimeIntervals)
 			ctx = notify.WithActiveTimeIntervals(ctx, ag.opts.ActiveTimeIntervals)
 			ctx = notify.WithFlushID(ctx, ag.flushIdx)
-			ctx = notify.WithGroupMatchers(ctx, ag.matchers)
 			ctx = marker.WithContext(ctx, ag.marker)
 
 			ag.flushIdx++
@@ -1029,7 +1029,7 @@ func (ag *aggrGroup) insert(ctx context.Context, alrt *alert.Alert) bool {
 		ag.logger.Error(message, "err", err)
 	} else {
 		ag.recorder.RecordEvent(ctx, func() eventrecorder.EventData {
-			return notify.NewAlertGroupedEvent(ag.alertGroupInfo(), alrt)
+			return eventrecorder.NewAlertGroupedEvent(ag.alertGroupInfo(), eventrecorder.NewGroupedAlert(alrt))
 		})
 		// The alert is already visible via ag.alerts. A re-send of a known
 		// fingerprint (the common case while an alert keeps firing) only
@@ -1109,15 +1109,26 @@ func (ag *aggrGroup) recordResolvedEvents(resolved alert.AlertSlice) {
 	}
 	for _, a := range resolved {
 		ag.recorder.RecordEvent(ag.ctx, func() eventrecorder.EventData {
-			return notify.NewAlertResolvedEvent(ag.alertGroupInfo(), a)
+			return eventrecorder.NewAlertResolvedEvent(ag.alertGroupInfo(), eventrecorder.NewGroupedAlert(a))
 		})
 	}
 }
 
 func (ag *aggrGroup) alertGroupInfo() eventrecorder.AlertGroup {
-	return eventrecorder.NewAlertGroup(
-		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, nil, "",
+	if info := ag.groupInfo.Load(); info != nil {
+		return *info
+	}
+	var id string
+	if u, err := uuid.NewRandom(); err == nil {
+		id = u.String()
+	}
+	info := eventrecorder.NewAlertGroup(
+		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, ag.matchers, id,
 	)
+	if ag.groupInfo.CompareAndSwap(nil, &info) {
+		return info
+	}
+	return *ag.groupInfo.Load()
 }
 
 type nilLimits struct{}
