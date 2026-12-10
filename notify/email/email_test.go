@@ -460,6 +460,10 @@ func TestEmailNotifySilentServerWithDoneContext(t *testing.T) {
 				conns []net.Conn
 			)
 			accepted := make(chan struct{})
+			// ready is closed once the client has a connection and is waiting
+			// for the greeting, which is when the test cancels the context.
+			ready := make(chan struct{})
+			var readyOnce sync.Once
 			go func() {
 				defer close(accepted)
 				for {
@@ -473,7 +477,13 @@ func TestEmailNotifySilentServerWithDoneContext(t *testing.T) {
 					if tc.implicitTLS {
 						// Finish the handshake, then never write the greeting.
 						tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
-						go tlsConn.Handshake()
+						go func() {
+							if tlsConn.Handshake() == nil {
+								readyOnce.Do(func() { close(ready) })
+							}
+						}()
+					} else {
+						readyOnce.Do(func() { close(ready) })
 					}
 				}
 			}()
@@ -503,7 +513,7 @@ func TestEmailNotifySilentServerWithDoneContext(t *testing.T) {
 			tmpl, firingAlert, err := prepare(cfg)
 			require.NoError(t, err)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
 			done := make(chan notify.NotifyVerdict, 1)
@@ -512,8 +522,22 @@ func TestEmailNotifySilentServerWithDoneContext(t *testing.T) {
 			}()
 
 			select {
+			case <-ready:
+				cancel()
+			case <-time.After(5 * time.Second):
+				t.Fatal("client never reached the SMTP greeting")
+			}
+
+			select {
 			case verdict := <-done:
-				require.ErrorContains(t, verdict.Err(), "create SMTP client")
+				if implicitTLS {
+					require.ErrorContains(t, verdict.Err(), "create SMTP client")
+				} else {
+					// The server accepts before the client finishes dialing, so
+					// the cancellation can land on either side of the dial.
+					require.Error(t, verdict.Err())
+					require.Regexp(t, "establish connection to server|create SMTP client", verdict.Err().Error())
+				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("Notify did not return after the context was done")
 			}
