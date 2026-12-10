@@ -2146,3 +2146,29 @@ receivers:
 	require.Equal(t, "conf/global-secret", ecs[0].OAuth2.ClientSecretFile)
 	require.Equal(t, "conf/local-secret", ecs[1].OAuth2.ClientSecretFile)
 }
+
+func TestEmailGlobalOAuth2NotShared(t *testing.T) {
+	cfg, err := Load(`
+global:
+  smtp_smarthost: 'localhost:587'
+  smtp_from: 'alertmanager@example.org'
+  smtp_auth_username: 'user@example.org'
+  smtp_oauth2:
+    client_id: 'global-client'
+    client_secret: 'global-secret'
+    token_url: 'https://login.example.org/token'
+route:
+  receiver: 'mail'
+receivers:
+- name: 'mail'
+  email_configs:
+  - to: 'one@example.org'
+  - to: 'two@example.org'
+`)
+	require.NoError(t, err)
+
+	ecs := cfg.Receivers[0].EmailConfigs
+	require.NotSame(t, cfg.Global.SMTPOAuth2, ecs[0].OAuth2)
+	require.NotSame(t, ecs[0].OAuth2, ecs[1].OAuth2)
+	require.Equal(t, cfg.Global.SMTPOAuth2.ClientID, ecs[1].OAuth2.ClientID)
+}

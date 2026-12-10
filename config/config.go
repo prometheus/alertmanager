@@ -457,7 +457,11 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 				if !localPassword {
 					ec.AuthToken = c.Global.SMTPAuthToken
 					ec.AuthTokenFile = c.Global.SMTPAuthTokenFile
-					ec.OAuth2 = c.Global.SMTPOAuth2
+					if c.Global.SMTPOAuth2 != nil {
+						// Copy so each receiver owns its proxy cache.
+						oauth2 := *c.Global.SMTPOAuth2
+						ec.OAuth2 = &oauth2
+					}
 				}
 			}
 			if ec.UsesXOAuth2() && ec.AuthUsername == "" {

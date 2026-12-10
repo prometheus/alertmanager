@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	commoncfg "github.com/prometheus/common/config"
 	"github.com/prometheus/common/promslog"
@@ -456,4 +457,47 @@ func TestEmailNotifyXOAuth2NotAdvertised(t *testing.T) {
 	_, err := notifyFakeSMTP(t, srv, func(c *EmailConfig) { c.AuthToken = "good-token" })
 	require.ErrorContains(t, err, "find auth mechanism")
 	require.ErrorContains(t, err, "missing password for LOGIN auth mechanism")
+}
+
+func TestEmailAuthXOAuth2StalledTokenEndpoint(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	e := newTestEmail(&EmailConfig{
+		AuthUsername: "u",
+		OAuth2: &commoncfg.OAuth2{
+			ClientID:     "c",
+			ClientSecret: "s",
+			TokenURL:     srv.URL,
+		},
+	})
+
+	// The first request stalls on the endpoint and gives up with its context.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := e.getAuthToken(ctx1)
+		first <- err
+	}()
+
+	// A second request queues behind the first and must also return once
+	// its own context ends.
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel2()
+	_, err := e.getAuthToken(ctx2)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	cancel1()
+	select {
+	case err := <-first:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("getAuthToken did not return after its context was canceled")
+	}
 }

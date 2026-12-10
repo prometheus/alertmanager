@@ -48,8 +48,10 @@ type Email struct {
 	logger   *slog.Logger
 	hostname string
 
-	// oauth2Mtx serializes token requests and guards the fields below.
-	oauth2Mtx     sync.Mutex
+	// oauth2Sem serializes token requests and guards the fields below. It is
+	// a channel so that waiters can give up when their context ends.
+	oauth2Once    sync.Once
+	oauth2Sem     chan struct{}
 	oauth2RT      http.RoundTripper
 	oauth2Capture *tokenCapture
 }
@@ -490,8 +492,50 @@ func (n *Email) getAuthToken(ctx context.Context) (string, error) {
 		return "", errors.New("missing token for XOAUTH2 auth mechanism")
 	}
 
-	n.oauth2Mtx.Lock()
-	defer n.oauth2Mtx.Unlock()
+	return n.fetchOAuth2Token(ctx)
+}
+
+// oauth2TokenTimeout bounds how long a notification waits for the token
+// endpoint, including the time spent queued behind another request.
+const oauth2TokenTimeout = 30 * time.Second
+
+// fetchOAuth2Token gets an access token from the cache or the token endpoint.
+// The token source of the OAuth2 round tripper runs on its own context, so
+// the fetch happens in a goroutine and the caller stops waiting as soon as its
+// context ends or the timeout passes.
+func (n *Email) fetchOAuth2Token(ctx context.Context) (string, error) {
+	n.oauth2Once.Do(func() { n.oauth2Sem = make(chan struct{}, 1) })
+
+	ctx, cancel := context.WithTimeout(ctx, oauth2TokenTimeout)
+	defer cancel()
+
+	select {
+	case n.oauth2Sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("wait for oauth2 token request: %w", ctx.Err())
+	}
+
+	type result struct {
+		token string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-n.oauth2Sem }()
+		token, err := n.requestOAuth2Token(ctx)
+		done <- result{token, err}
+	}()
+
+	select {
+	case r := <-done:
+		return r.token, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("fetch oauth2 token: %w", ctx.Err())
+	}
+}
+
+// requestOAuth2Token must be called with oauth2Sem held.
+func (n *Email) requestOAuth2Token(ctx context.Context) (string, error) {
 	if n.oauth2RT == nil {
 		var secret commoncfg.SecretReader = commoncfg.NewInlineSecret(string(n.conf.OAuth2.ClientSecret))
 		if n.conf.OAuth2.ClientSecretFile != "" {
