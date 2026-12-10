@@ -900,6 +900,11 @@ wechat_configs:
   [ - <wechat_config>, ... ]
 ```
 
+To check that a receiver works, send it a test notification with
+`amtool test-receivers [--receiver=<name>] <config.file>`. See the
+[amtool documentation](https://github.com/prometheus/alertmanager#test-receivers)
+for details.
+
 ### `<http_config>` (Shared)
 
 An `http_config` allows configuring the HTTP client that the receiver uses to
