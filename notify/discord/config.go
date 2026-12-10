@@ -28,6 +28,7 @@ var defaultDiscordConfig = DiscordConfig{
 	},
 	Title:   `{{ template "discord.default.title" . }}`,
 	Message: `{{ template "discord.default.message" . }}`,
+	Color:   `{{ template "discord.default.color" . }}`,
 }
 
 // DiscordConfig configures notifications via Discord.

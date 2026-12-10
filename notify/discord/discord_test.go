@@ -293,6 +293,12 @@ func TestDiscordColor(t *testing.T) {
 		expected int
 	}{
 		{
+			title:    "default template",
+			color:    defaultDiscordConfig.Color,
+			resolved: true,
+			expected: colorGreen,
+		},
+		{
 			title:    "name from labels",
 			color:    `{{ if eq .CommonLabels.severity "warning" }}yellow{{ end }}`,
 			expected: 0xF1C40F,

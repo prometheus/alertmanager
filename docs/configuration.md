@@ -1072,9 +1072,9 @@ webhook_url_file: <filepath>
 [ content: <tmpl_string> | default = '{{ template "discord.default.content" . }}' ]
 
 # Embed color template. Renders to red, green, grey, yellow, orange, blue,
-# purple or '#RRGGBB'. Empty or invalid results fall back to red when firing
-# and green when resolved.
-[ color: <tmpl_string> ]
+# purple or '#RRGGBB'. The default is red when firing and green when
+# resolved. Empty or invalid results fall back to the same.
+[ color: <tmpl_string> | default = '{{ template "discord.default.color" . }}' ]
 
 # Message username.
 [ username: <string> | default = '' ]
