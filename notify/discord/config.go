@@ -41,6 +41,7 @@ type DiscordConfig struct {
 	Content   string `yaml:"content,omitempty" json:"content,omitempty"`
 	Title     string `yaml:"title,omitempty" json:"title,omitempty"`
 	Message   string `yaml:"message,omitempty" json:"message,omitempty"`
+	Color     string `yaml:"color,omitempty" json:"color,omitempty"`
 	Username  string `yaml:"username,omitempty" json:"username,omitempty"`
 	AvatarURL string `yaml:"avatar_url,omitempty" json:"avatar_url,omitempty"`
 }

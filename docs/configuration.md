@@ -1071,6 +1071,11 @@ webhook_url_file: <filepath>
 # Message content template. Limited to 2000 characters.
 [ content: <tmpl_string> | default = '{{ template "discord.default.content" . }}' ]
 
+# Embed color template. Renders to red, green, grey, yellow, orange, blue,
+# purple or '#RRGGBB'. Empty or invalid results fall back to red when firing
+# and green when resolved.
+[ color: <tmpl_string> ]
+
 # Message username.
 [ username: <string> | default = '' ]
 
