@@ -309,6 +309,11 @@ func TestDiscordColor(t *testing.T) {
 			expected: 0xE74C3C,
 		},
 		{
+			title:    "name ignores case",
+			color:    "Yellow",
+			expected: 0xF1C40F,
+		},
+		{
 			title:    "invalid falls back to status color",
 			color:    "#FFF",
 			resolved: true,

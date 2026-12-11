@@ -100,6 +100,7 @@ type webhookEmbed struct {
 }
 
 func parseColor(color string) (int, bool) {
+	color = strings.ToLower(color)
 	if namedColor, ok := namedColors[color]; ok {
 		return namedColor, true
 	}
