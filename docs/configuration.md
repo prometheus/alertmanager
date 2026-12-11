@@ -93,7 +93,6 @@ global:
   # SMTP Auth using CRAM-MD5.
   [ smtp_auth_secret_file: <string> ]
   # The default SMTP TLS requirement.
-  # Note that Go does not support unencrypted connections to remote SMTP endpoints.
   [ smtp_require_tls: <bool> | default = true ]
   # The default TLS configuration for SMTP receivers
   [ smtp_tls_config: <tls_config> ]
@@ -1111,7 +1110,6 @@ to: <tmpl_string>
 [ auth_identity: <string> | default = global.smtp_auth_identity ]
 
 # The SMTP TLS requirement.
-# Note that Go does not support unencrypted connections to remote SMTP endpoints.
 [ require_tls: <bool> | default = global.smtp_require_tls ]
 
 # Force use of implicit TLS (direct TLS connection) for better security.
