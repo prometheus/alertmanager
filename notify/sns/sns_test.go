@@ -190,15 +190,23 @@ func TestClassifyClientError(t *testing.T) {
 			title:  "client build, client error",
 			err:    sdkErr(http.StatusBadRequest, "req-1", &snstypes.InvalidParameterException{Message: aws.String("bogus")}),
 			retry:  false,
-			reason: notify.DefaultReason,
+			reason: notify.ClientErrorReason,
 			errMsg: "unexpected status code 400",
 		},
 		{
 			title:  "client build, server error",
 			err:    sdkErr(http.StatusInternalServerError, "req-1", &snstypes.InternalErrorException{Message: aws.String("bogus")}),
 			retry:  true,
-			reason: notify.DefaultReason,
+			reason: notify.ServerErrorReason,
 			errMsg: "unexpected status code 500",
+		},
+		{
+			// No status code in the error chain: the reason must stay "other".
+			title:  "client build, no status code",
+			err:    fmt.Errorf("failed to load final config for SNS: region not configured"),
+			retry:  true,
+			reason: notify.DefaultReason,
+			errMsg: "region not configured",
 		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {

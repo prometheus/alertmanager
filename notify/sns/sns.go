@@ -110,10 +110,11 @@ func (n *Notifier) classifyClientError(err error) notify.NotifyVerdict {
 		var respErr *smithyhttp.ResponseError
 		if errors.As(err, &respErr) && respErr.Response != nil {
 			retryable, checkErr := n.retrier.Check(respErr.HTTPStatusCode(), strings.NewReader(apiErr.ErrorMessage()))
+			reason := notify.GetFailureReasonFromStatusCode(respErr.HTTPStatusCode())
 			if retryable {
-				return notify.Retry(0, checkErr, notify.DefaultReason)
+				return notify.Retry(0, checkErr, reason)
 			}
-			return notify.Unrecoverable(checkErr, notify.DefaultReason)
+			return notify.Unrecoverable(checkErr, reason)
 		}
 		// Fallback if we can't get a status code.
 		return notify.Retry(0, fmt.Errorf("failed to create SNS client: %s: %s", apiErr.ErrorCode(), apiErr.ErrorMessage()), notify.DefaultReason)
