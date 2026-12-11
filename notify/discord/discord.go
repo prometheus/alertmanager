@@ -47,13 +47,12 @@ const (
 const (
 	colorRed   = 0x992D22
 	colorGreen = 0x2ECC71
-	colorGrey  = 0x95A5A6
 )
 
 var namedColors = map[string]int{
 	"red":    colorRed,
 	"green":  colorGreen,
-	"grey":   colorGrey,
+	"grey":   0x95A5A6,
 	"yellow": 0xF1C40F,
 	"orange": 0xE67E22,
 	"blue":   0x3498DB,
@@ -152,10 +151,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		logger.Warn("Truncated message", "max_runes", maxContentLenRunes)
 	}
 
-	color := colorGrey
-	if alerts.Status() == model.AlertFiring {
-		color = colorRed
-	}
+	color := colorRed
 	if alerts.Status() == model.AlertResolved {
 		color = colorGreen
 	}
