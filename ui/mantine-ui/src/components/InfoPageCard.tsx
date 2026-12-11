@@ -13,8 +13,8 @@ const InfoPageCard: FC<{
   return (
     <Card shadow="xs" withBorder p="md">
       {title && (
-        <Group wrap="nowrap" align="center" ml="xs" mb="sm" gap="xs" fz="xl" fw={600}>
-          {Icon && <Icon style={infoPageCardTitleIconStyle} />}
+        <Group component="h2" wrap="nowrap" mt={0} ml="xs" mb="sm" gap="xs" fz="xl" fw={600}>
+          {Icon && <Icon aria-hidden="true" style={infoPageCardTitleIconStyle} />}
           {title}
         </Group>
       )}
