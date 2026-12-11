@@ -34,7 +34,7 @@
     "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.3",
+    "@biomejs/biome": "^2.6.9",
     "@bufbuild/protoc-gen-es": "^2.16.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
