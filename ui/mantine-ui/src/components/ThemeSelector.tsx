@@ -44,7 +44,7 @@ export const ThemeSelector = () => {
 
   return (
     <ActionIcon
-      color="gray"
+      color="gray.0"
       variant="subtle"
       title={label}
       aria-label={label}
