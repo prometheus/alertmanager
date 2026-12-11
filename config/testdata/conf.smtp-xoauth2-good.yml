@@ -1,0 +1,32 @@
+global:
+  smtp_smarthost: 'localhost:587'
+  smtp_from: 'alertmanager@example.org'
+  smtp_auth_username: 'globaluser@example.org'
+  smtp_oauth2:
+    client_id: 'global-client'
+    client_secret: 'global-client-secret'
+    token_url: 'https://login.example.org/token'
+    scopes: ['https://mail.example.org/']
+route:
+  receiver: 'email-notifications'
+receivers:
+  - name: 'email-notifications'
+    email_configs:
+      # Use the global OAuth 2.0 settings.
+      - to: 'one@example.org'
+      # Use a static token, which replaces the global OAuth 2.0 settings.
+      - to: 'two@example.org'
+        auth_username: 'user2@example.org'
+        auth_token: 'static-token'
+      # Use a static token from a file.
+      - to: 'three@example.org'
+        auth_token_file: '/tmp/token'
+      # Use a local OAuth 2.0 client with a secret file.
+      - to: 'four@example.org'
+        oauth2:
+          client_id: 'local-client'
+          client_secret_file: '/tmp/client-secret'
+          token_url: 'https://login.example.org/local-token'
+      # Password authentication replaces the global OAuth 2.0 settings.
+      - to: 'five@example.org'
+        auth_password: 'mypassword'
