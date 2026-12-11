@@ -31,7 +31,7 @@ const queryClient = new QueryClient();
 export default function App() {
   return (
     <HashRouter>
-      <MantineProvider theme={theme}>
+      <MantineProvider theme={theme} defaultColorScheme="auto">
         <CodeHighlightAdapterProvider adapter={highlightJsAdapter}>
           <QueryClientProvider client={queryClient}>
             <TransportProvider transport={apiTransport}>
