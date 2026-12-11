@@ -64,12 +64,12 @@ func TestValidateAndTruncateMessage(t *testing.T) {
 	_, _, err = validateAndTruncateMessage(invalidUtf8String, 100)
 	require.Error(t, err)
 
-	// The limit falls in the middle of the 3-byte "€", which must not be
-	// split into an invalid UTF-8 sequence.
-	truncatedMessage, isTruncated, err = validateAndTruncateMessage("ab€cd", 4)
+	// The cut falls inside the 3-byte "€", which must not be split into an
+	// invalid UTF-8 sequence.
+	truncatedMessage, isTruncated, err = validateAndTruncateMessage("ab€cd", 6)
 	require.True(t, isTruncated)
 	require.NoError(t, err)
-	require.Equal(t, "ab", truncatedMessage)
+	require.Equal(t, "ab…", truncatedMessage)
 	require.True(t, utf8.ValidString(truncatedMessage))
 }
 
