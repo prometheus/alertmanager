@@ -1074,43 +1074,6 @@ receivers:
 	require.Equal(t, 400, w.Code)
 }
 
-func BenchmarkOpenAPIAlertsToAlerts(b *testing.B) {
-	now := strfmt.DateTime(time.Now())
-	apiAlerts := make(open_api_models.PostableAlerts, 100)
-	for i := range apiAlerts {
-		apiAlerts[i] = &open_api_models.PostableAlert{
-			Alert: open_api_models.Alert{
-				Labels: open_api_models.LabelSet{"alertname": "test", "i": strconv.Itoa(i)},
-			},
-			StartsAt: now,
-			EndsAt:   now,
-		}
-	}
-
-	b.Run("PreAllocated", func(b *testing.B) {
-		ctx := context.Background()
-		for i := 0; i < b.N; i++ {
-			OpenAPIAlertsToAlerts(ctx, apiAlerts)
-		}
-	})
-
-	b.Run("AppendGrowth", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
-			alerts := []model.Alert{}
-			for _, apiAlert := range apiAlerts {
-				alerts = append(alerts, model.Alert{
-					Labels:       APILabelSetToModelLabelSet(apiAlert.Labels),
-					Annotations:  APILabelSetToModelLabelSet(apiAlert.Annotations),
-					StartsAt:     time.Time(apiAlert.StartsAt),
-					EndsAt:       time.Time(apiAlert.EndsAt),
-					GeneratorURL: string(apiAlert.GeneratorURL),
-				})
-			}
-			_ = alerts
-		}
-	})
-}
-
 func TestPostSilences_QuotedMatchers(t *testing.T) {
 	// This test ensures that quoted values in matchers are preserved during JSON unmarshalling
 	jsonBlob := `{"comment":"foo", "createdBy": "author", "startsAt":"2023-03-06T00:22:15Z", "endsAt":"2024-03-06T00:22:15Z", "matchers":[{"isRegex":true, "name":"instance", "value":"\"bar\""}]}`
@@ -1632,5 +1595,63 @@ func TestPostAlertsHandlerIngestsFingerprintedAlerts(t *testing.T) {
 	require.Len(t, seen, n)
 	for fp, count := range seen {
 		require.Equal(t, 1, count, "fingerprint %v stored %d times", fp, count)
+	}
+}
+
+func BenchmarkPostAlertsHandler(b *testing.B) {
+	now := time.Now()
+	makeBatch := func(startsAt, endsAt time.Time) open_api_models.PostableAlerts {
+		postable := make(open_api_models.PostableAlerts, 100)
+		for i := range postable {
+			postable[i] = &open_api_models.PostableAlert{
+				Alert: open_api_models.Alert{
+					Labels: open_api_models.LabelSet{
+						"alertname": "HighRequestLatency",
+						"instance":  strconv.Itoa(i),
+						"job":       "api-server",
+					},
+				},
+				StartsAt: strfmt.DateTime(startsAt),
+				EndsAt:   strfmt.DateTime(endsAt),
+			}
+		}
+		return postable
+	}
+
+	r, err := http.NewRequest(http.MethodPost, "/api/v2/alerts", nil)
+	require.NoError(b, err)
+
+	seed := makeBatch(now.Add(-time.Hour), now.Add(time.Hour))
+	for _, tc := range []struct {
+		name  string
+		batch open_api_models.PostableAlerts
+	}{
+		{"resend", seed},
+		// StartsAt inside the seeded [StartsAt, EndsAt] range so every iteration
+		// takes the merge path in the provider.
+		{"merge", makeBatch(now, now.Add(2*time.Hour))},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			alerts, err := mem.NewAlerts(b.Context(), time.Hour, 0, nil, promslog.NewNopLogger(), eventrecorder.NopRecorder(), prometheus.NewRegistry(), nil)
+			require.NoError(b, err)
+			b.Cleanup(alerts.Close)
+
+			api := API{
+				alerts: alerts,
+				logger: promslog.NewNopLogger(),
+				m:      metrics.NewAlerts(prometheus.NewRegistry()),
+				alertmanagerConfig: &config.Config{
+					Global: &config.GlobalConfig{ResolveTimeout: model.Duration(5 * time.Minute)},
+				},
+			}
+			api.postAlertsHandler(alert_ops.PostAlertsParams{HTTPRequest: r, Alerts: seed})
+
+			params := alert_ops.PostAlertsParams{HTTPRequest: r, Alerts: tc.batch}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				api.postAlertsHandler(params)
+			}
+		})
 	}
 }
