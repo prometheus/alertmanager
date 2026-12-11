@@ -178,3 +178,34 @@ receivers:
 ```
 
 A more complete version of this example, with Markdown formatting and separate sections for firing and resolved alerts, is available in [`examples/webhook/gotify.yml`](https://github.com/prometheus/alertmanager/blob/main/examples/webhook/gotify.yml).
+
+## Sending Telegram notifications as rich messages
+
+With [`rich_message`](configuration.md#telegram_config) enabled, Telegram renders the HTML through its rich message format, which supports tables, headings, lists and collapsible `<details>` sections, and allows up to 32768 characters of text instead of 4096. Rich HTML collapses whitespace like a browser does, so line breaks need `<br>` or block elements; the default `telegram.default.message` template renders as a single paragraph in this mode. The following template shows one row per alert with the description folded away.
+
+```yaml
+receivers:
+- name: telegram
+  telegram_configs:
+  - bot_token_file: /etc/alertmanager/secrets/telegram-token
+    chat_id: -1001234567890
+    rich_message: true
+    message: |
+      <h3>{{ .Status | toUpper }}{{ if eq .Status "firing" }} ({{ .Alerts.Firing | len }}){{ end }}: {{ .CommonLabels.alertname }}</h3>
+      <table>
+        <tr><th>Alert</th><th>Instance</th><th>Since</th></tr>
+        {{ range .Alerts -}}
+        <tr>
+          <td><a href="{{ .GeneratorURL }}">{{ .Annotations.summary }}</a></td>
+          <td><code>{{ .Labels.instance }}</code></td>
+          <td>{{ .StartsAt.Format "15:04 UTC" }}</td>
+        </tr>
+        {{- end }}
+      </table>
+      {{ range .Alerts }}
+      <details>
+        <summary>{{ .Annotations.summary }}</summary>
+        {{ .Annotations.description }}
+      </details>
+      {{ end }}
+```

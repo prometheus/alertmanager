@@ -39,6 +39,9 @@ const (
 	// Telegram supports up to 4096 characters after entity parsing.
 	// See https://core.telegram.org/bots/api#sendmessage.
 	maxMessageLenRunes = 4096
+	// Rich messages support up to 32768 characters of text.
+	// See https://core.telegram.org/bots/api#rich-message-limits.
+	maxRichMessageLenRunes = 32768
 )
 
 // Notifier implements a Notifier for telegram notifications.
@@ -99,7 +102,7 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 		if err != nil {
 			return notify.Unrecoverable(err, notify.DefaultReason)
 		}
-		if len(messageText) > maxMessageLenBytes || htmlTextRuneCount(messageText) > maxMessageLenRunes {
+		if n.messageTooLong(messageText) {
 			messageText = `Alertmanager notification could not be sent: message length exceeds Telegram limits.
 			Please check the template used for producing the message content.`
 		}
@@ -123,7 +126,7 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 		return notify.Retry(0, err, notify.DefaultReason)
 	}
 
-	message, err := n.client.Send(telebot.ChatID(chatID), messageText, &telebot.SendOptions{
+	message, err := n.client.Send(telebot.ChatID(chatID), n.sendable(messageText), &telebot.SendOptions{
 		DisableNotification:   n.conf.DisableNotifications,
 		DisableWebPagePreview: true,
 		ThreadID:              n.conf.MessageThreadID,
@@ -139,6 +142,25 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 	logger.Debug("Telegram message successfully published", "message_id", message.ID, "chat_id", message.Chat.ID)
 
 	return notify.Success()
+}
+
+// sendable wraps the rendered message so that telebot sends it through
+// sendRichMessage when rich messages are enabled, and sendMessage otherwise.
+func (n *Notifier) sendable(messageText string) any {
+	if n.conf.RichMessage {
+		return &telebot.InputRichMessage{HTML: messageText}
+	}
+	return messageText
+}
+
+// messageTooLong reports whether an HTML message exceeds the limits of the
+// Telegram method it will be sent through. Rich messages count the text after
+// markup removal; the regular limit also applies to the formatted input.
+func (n *Notifier) messageTooLong(messageText string) bool {
+	if n.conf.RichMessage {
+		return htmlTextRuneCount(messageText) > maxRichMessageLenRunes
+	}
+	return len(messageText) > maxMessageLenBytes || htmlTextRuneCount(messageText) > maxMessageLenRunes
 }
 
 // failureReason classifies errors returned by the Telegram Bot API so that the

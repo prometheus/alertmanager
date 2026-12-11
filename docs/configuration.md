@@ -1960,6 +1960,14 @@ tags:
 # If the message exceeds Telegram's character limit, it will be truncated or replaced with a fallback message if parse_mode is set to HTML.
 [ parse_mode: <string> | default = "HTML" ]
 
+# Send the message as a rich message (Telegram Bot API 10.1) instead of a
+# regular one. Rich messages support headings, lists, tables and collapsible
+# <details> sections, and allow up to 32768 characters of text instead of 4096.
+# Requires parse_mode HTML. Note that rich messages collapse whitespace like a
+# browser does, so line breaks in the template must be expressed with <br> or
+# block elements. See https://core.telegram.org/bots/api#rich-html-style.
+[ rich_message: <boolean> | default = false ]
+
 # The HTTP client's configuration.
 [ http_config: <http_config> | default = global.http_config ]
 

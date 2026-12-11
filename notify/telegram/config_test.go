@@ -89,6 +89,24 @@ parse_mode: invalid
 `,
 			expected: errors.New("unknown parse_mode on telegram_config, must be Markdown, MarkdownV2, HTML or empty string"),
 		},
+		{
+			name: "with rich_message and default parse_mode - it succeeds",
+			in: `
+bot_token: xyz
+chat_id: 123
+rich_message: true
+`,
+		},
+		{
+			name: "with rich_message and MarkdownV2 parse_mode - it fails",
+			in: `
+bot_token: xyz
+chat_id: 123
+parse_mode: MarkdownV2
+rich_message: true
+`,
+			expected: errors.New("rich_message on telegram_config requires parse_mode HTML"),
+		},
 	}
 
 	for _, tt := range tc {

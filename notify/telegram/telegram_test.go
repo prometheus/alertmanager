@@ -283,6 +283,88 @@ func TestTelegramNotify(t *testing.T) {
 	}
 }
 
+func TestTelegramNotifyRichMessage(t *testing.T) {
+	token := "secret"
+	tooLongMessage := `Alertmanager notification could not be sent: message length exceeds Telegram limits.
+			Please check the template used for producing the message content.`
+
+	for _, tc := range []struct {
+		name    string
+		message string
+		expHTML string
+	}{
+		{
+			name:    "Markup is passed through",
+			message: "<table><tr><td>x &lt; y</td></tr></table>",
+			expHTML: "<table><tr><td>x &lt; y</td></tr></table>",
+		},
+		{
+			name:    "Message over the sendMessage limits is sent",
+			message: `<a href="https://example.com/` + strings.Repeat("x", 1<<15) + `">` + strings.Repeat("a", maxMessageLenRunes+1) + "</a>",
+			expHTML: `<a href="https://example.com/` + strings.Repeat("x", 1<<15) + `">` + strings.Repeat("a", maxMessageLenRunes+1) + "</a>",
+		},
+		{
+			name:    "Message at the rich limit is sent",
+			message: "<b>" + strings.Repeat("a", maxRichMessageLenRunes) + "</b>",
+			expHTML: "<b>" + strings.Repeat("a", maxRichMessageLenRunes) + "</b>",
+		},
+		{
+			name:    "Message over the rich limit is replaced",
+			message: "<b>" + strings.Repeat("a", maxRichMessageLenRunes+1) + "</b>",
+			expHTML: tooLongMessage,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "/bot"+token+"/sendRichMessage", r.URL.Path)
+				var err error
+				out, err = io.ReadAll(r.Body)
+				require.NoError(t, err)
+				w.Write([]byte(`{"ok":true,"result":{"chat":{}}}`))
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+
+			cfg := TelegramConfig{
+				ParseMode:            "HTML",
+				RichMessage:          true,
+				Message:              fmt.Sprintf(`{{ %q | safeHtml }}`, tc.message),
+				DisableNotifications: true,
+				MessageThreadID:      7,
+				HTTPConfig:           &commoncfg.HTTPClientConfig{},
+				BotToken:             commoncfg.Secret(token),
+				APIUrl:               &amcommoncfg.URL{URL: u},
+			}
+			notifier, err := New(&cfg, test.CreateTmpl(t), promslog.NewNopLogger())
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			ctx = notify.WithGroupKey(ctx, "1")
+
+			verdict := notifier.Notify(ctx, alert.New(model.Alert{
+				Labels:   model.LabelSet{"lbl1": "val1"},
+				StartsAt: time.Now(),
+				EndsAt:   time.Now().Add(time.Hour),
+			}, time.Time{}, false))
+			require.False(t, verdict.ShouldRetry())
+			require.NoError(t, verdict.Err())
+
+			req := map[string]string{}
+			require.NoError(t, json.Unmarshal(out, &req))
+			require.NotContains(t, req, "text")
+			require.NotContains(t, req, "parse_mode")
+			require.Equal(t, "true", req["disable_notification"])
+			require.Equal(t, "7", req["message_thread_id"])
+
+			rich := map[string]string{}
+			require.NoError(t, json.Unmarshal([]byte(req["rich_message"]), &rich))
+			require.Equal(t, tc.expHTML, rich["html"])
+		})
+	}
+}
+
 func TestHTMLTextRuneCount(t *testing.T) {
 	for _, tc := range []struct {
 		input string
