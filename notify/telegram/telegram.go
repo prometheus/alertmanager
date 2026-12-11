@@ -26,7 +26,7 @@ import (
 
 	commoncfg "github.com/prometheus/common/config"
 	"golang.org/x/net/html"
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/notify"
