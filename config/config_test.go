@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -70,6 +71,57 @@ event_recorder:
 	auth := cfg.EventRecorder.WebhookOutputs[0].HTTPConfig.Authorization
 	require.NotNil(t, auth)
 	require.Equal(t, "/etc/alertmanager/pipeline-token", auth.CredentialsFile)
+}
+
+func TestResolveFilepathsIncidentioHTTPConfig(t *testing.T) {
+	cfg, err := Load(`
+route:
+  receiver: default
+receivers:
+- name: default
+  incidentio_configs:
+  - url: https://api.incident.io/v2/alert_events/alertmanager/abc
+    http_config:
+      authorization:
+        credentials_file: incidentio-token
+      tls_config:
+        ca_file: ca.pem
+`)
+	require.NoError(t, err)
+	require.Len(t, cfg.Receivers, 1)
+	require.Len(t, cfg.Receivers[0].IncidentioConfigs, 1)
+
+	resolveFilepaths("/etc/alertmanager", cfg)
+	httpConfig := cfg.Receivers[0].IncidentioConfigs[0].HTTPConfig
+	require.NotNil(t, httpConfig.Authorization)
+	require.Equal(t, "/etc/alertmanager/incidentio-token", httpConfig.Authorization.CredentialsFile)
+	require.Equal(t, "/etc/alertmanager/ca.pem", httpConfig.TLSConfig.CAFile)
+}
+
+func TestResolveFilepathsIncidentioInheritedHTTPConfig(t *testing.T) {
+	cfg, err := Load(`
+global:
+  http_config:
+    tls_config:
+      ca_file: ca.pem
+route:
+  receiver: default
+receivers:
+- name: default
+  incidentio_configs:
+  - url: https://api.incident.io/v2/alert_events/alertmanager/abc
+    alert_source_token: token
+`)
+	require.NoError(t, err)
+	require.Len(t, cfg.Receivers, 1)
+	require.Len(t, cfg.Receivers[0].IncidentioConfigs, 1)
+
+	// The base directory is relative when the configuration file is given
+	// as a relative path, so the inherited global http_config must only be
+	// resolved once.
+	resolveFilepaths("configs", cfg)
+	require.Equal(t, filepath.Join("configs", "ca.pem"), cfg.Global.HTTPConfig.TLSConfig.CAFile)
+	require.Equal(t, filepath.Join("configs", "ca.pem"), cfg.Receivers[0].IncidentioConfigs[0].HTTPConfig.TLSConfig.CAFile)
 }
 
 func TestDefaultReceiverExists(t *testing.T) {
