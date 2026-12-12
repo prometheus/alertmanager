@@ -85,6 +85,9 @@ receivers:
 		o.ConfigFile = configPath
 		o.Registerer = reg
 		o.StateStore = store
+		// Save the state often, so that the test can see in the store when
+		// a notification has been logged.
+		o.MaintenanceInterval = 10 * time.Millisecond
 	})
 	return stateTestInstance{instance: inst, reg: reg}
 }
@@ -119,6 +122,13 @@ func (i stateTestInstance) waitNflogQueried(t *testing.T) {
 	}, requestTimeout, 10*time.Millisecond)
 }
 
+// waitNflogSaved waits until a snapshot of a non-empty notification log has
+// been saved to the store, that is, until a sent notification has been logged.
+func waitNflogSaved(t *testing.T, store *memStateStore) {
+	t.Helper()
+	require.Eventually(t, func() bool { return len(store.get(app.StateNflog)) > 0 }, requestTimeout, 10*time.Millisecond)
+}
+
 func (i stateTestInstance) silences(t *testing.T) string {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, i.webURL("/api/v2/silences"), nil)
@@ -148,10 +158,18 @@ func (i stateTestInstance) stop(t *testing.T) {
 // StateStore the restarted instance keeps the silences and does not send the
 // notification for a firing alert again. Without it, it does both.
 func TestStateStoreRestartOnEmptyDataDir(t *testing.T) {
+	// The webhook answers some time after it has received the notification.
+	// Until then the notification is not in the notification log: stopping
+	// the instance cancels it, and it is never logged. So the test waits for
+	// the notification log, not for the webhook.
 	var notifications atomic.Int64
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		notifications.Add(1)
+		select {
+		case <-time.After(500 * time.Millisecond):
+		case <-r.Context().Done():
+		}
 	}))
 	t.Cleanup(webhook.Close)
 
@@ -160,7 +178,8 @@ func TestStateStoreRestartOnEmptyDataDir(t *testing.T) {
 	// The first instance notifies about the alert once.
 	first := startStateTestInstance(t, webhook.URL, store)
 	first.postAlert(t, "Restart")
-	require.Eventually(t, func() bool { return notifications.Load() == 1 }, requestTimeout, 10*time.Millisecond)
+	waitNflogSaved(t, store)
+	require.Equal(t, int64(1), notifications.Load())
 	silenceID := createV2Silence(t, first.instance, "Other", time.Now().Add(time.Hour))
 	first.stop(t)
 	require.NotEmpty(t, store.get(app.StateNflog))
