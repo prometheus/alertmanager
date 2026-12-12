@@ -22,6 +22,7 @@ import (
 	"net/http"
 	netUrl "net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -46,8 +47,17 @@ const (
 const (
 	colorRed   = 0x992D22
 	colorGreen = 0x2ECC71
-	colorGrey  = 0x95A5A6
 )
+
+var namedColors = map[string]int{
+	"red":    colorRed,
+	"green":  colorGreen,
+	"grey":   0x95A5A6,
+	"yellow": 0xF1C40F,
+	"orange": 0xE67E22,
+	"blue":   0x3498DB,
+	"purple": 0x9B59B6,
+}
 
 // Notifier implements a Notifier for Discord notifications.
 type Notifier struct {
@@ -87,6 +97,19 @@ type webhookEmbed struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Color       int    `json:"color"`
+}
+
+func parseColor(color string) (int, bool) {
+	color = strings.ToLower(color)
+	if namedColor, ok := namedColors[color]; ok {
+		return namedColor, true
+	}
+	hex, isHex := strings.CutPrefix(color, "#")
+	if !isHex || len(hex) != 6 {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(hex, 16, 32)
+	return int(value), err == nil
 }
 
 // Notify implements the Notifier interface.
@@ -129,12 +152,18 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		logger.Warn("Truncated message", "max_runes", maxContentLenRunes)
 	}
 
-	color := colorGrey
-	if alerts.Status() == model.AlertFiring {
-		color = colorRed
-	}
+	color := colorRed
 	if alerts.Status() == model.AlertResolved {
 		color = colorGreen
+	}
+	renderedColor := strings.TrimSpace(tmpl(n.conf.Color))
+	if err != nil {
+		return notify.Unrecoverable(err, notify.DefaultReason)
+	}
+	if parsedColor, ok := parseColor(renderedColor); ok {
+		color = parsedColor
+	} else if renderedColor != "" {
+		logger.Warn("Invalid color, using default", "color", renderedColor)
 	}
 
 	var url string
