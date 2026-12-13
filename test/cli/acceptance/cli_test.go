@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,6 +147,80 @@ receivers:
 	require.Len(t, alerts, 1)
 	expectedLabels = models.LabelSet{"alertname": "{alertname=test3}"}
 	require.True(t, alerts[0].HasLabels(expectedLabels))
+}
+
+func TestQueryAlertGrouped(t *testing.T) {
+	t.Parallel()
+
+	at := NewAcceptanceTest(t, &AcceptanceOpts{})
+	amc := at.AlertmanagerCluster(`
+route:
+  receiver: default
+receivers:
+- name: default
+`, 1)
+	t.Cleanup(amc.Terminate)
+	require.NoError(t, amc.Start())
+
+	am := amc.Members()[0]
+	am.Opts.SetBaseTime(time.Now())
+	am.AddAlerts(false,
+		Alert("alertname", "Test_Alert", "instance", "one").Active(0, 60),
+		Alert("alertname", "Check_Foo_Fails", "instance", "one").Active(0, 60),
+		Alert("alertname", "Test_Alert", "instance", "two").Active(0, 60),
+		Alert("alertname", "Check_Foo_Fails", "instance", "two").Active(0, 60),
+	)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "all alerts",
+			args: []string{"-o", "group", "alert"},
+			want: "Alertname        Count\nCheck_Foo_Fails  2\nTest_Alert       2\n",
+		},
+		{
+			name: "filtered alerts",
+			args: []string{"-o", "group", "alert", "query", "Check_Foo_Fails", "instance=one"},
+			want: "Alertname        Count\nCheck_Foo_Fails  1\n",
+		},
+		{
+			name: "empty result",
+			args: []string{"-o", "group", "alert", "query", "Missing_Alert"},
+			want: "Alertname  Count\n",
+		},
+		{
+			name: "state filter",
+			args: []string{"-o", "group", "alert", "query", "--silenced"},
+			want: "Alertname  Count\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"--no-version-check", "--alertmanager.url=http://" + am.APIAddr()}, tc.args...)
+			out, err := exec.Command("../../../amtool", args...).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			require.Equal(t, tc.want, string(out))
+		})
+	}
+
+	t.Run("default output unchanged", func(t *testing.T) {
+		out, err := exec.Command("../../../amtool", "--no-version-check", "--alertmanager.url=http://"+am.APIAddr(), "alert").CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		require.Len(t, lines, 5)
+		require.Contains(t, lines[0], "Starts At")
+		require.Contains(t, lines[0], "Summary")
+	})
+
+	t.Run("json output unchanged", func(t *testing.T) {
+		out, err := exec.Command("../../../amtool", "--no-version-check", "--alertmanager.url=http://"+am.APIAddr(), "-o", "json", "alert").CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		var alerts []*models.GettableAlert
+		require.NoError(t, json.Unmarshal(out, &alerts))
+		require.Len(t, alerts, 4)
+	})
 }
 
 func TestQuerySilence(t *testing.T) {

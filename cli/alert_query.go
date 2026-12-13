@@ -58,6 +58,11 @@ amtool alert query 'alertname=~foo.*'
 Amtool supports several flags for filtering the returned alerts by state
 (inhibited, silenced, active, unprocessed). If none of these flags is given,
 only active alerts are returned.
+
+amtool -o group alert query
+
+		Group the returned alerts by alertname and show the number of alerts in
+		each group, sorted by alertname.
 `
 
 func configureQueryAlertsCmd(cc *kingpin.CmdClause) {
