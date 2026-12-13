@@ -45,7 +45,9 @@ func (formatter *groupFormatter) FormatAlerts(alerts []*models.GettableAlert) er
 	w := tabwriter.NewWriter(formatter.writer, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "Alertname\tCount")
 	for _, name := range names {
-		fmt.Fprintf(w, "%s\t%d\n", name, counts[name])
+		if _, err := fmt.Fprintf(w, "%s\t%d\n", name, counts[name]); err != nil {
+			return err
+		}
 	}
 	return w.Flush()
 }

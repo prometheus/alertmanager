@@ -83,6 +83,27 @@ func TestGroupFormatter(t *testing.T) {
 		require.ErrorIs(t, formatter.FormatAlerts(nil), io.ErrClosedPipe)
 	})
 
+	t.Run("row write error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			alertname string
+		}{
+			{name: "newline", alertname: "A\nB"},
+			{name: "form feed", alertname: "A\fB"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var out groupFailOnceWriter
+				formatter.SetOutput(&out)
+				alerts := []*models.GettableAlert{
+					{Alert: models.Alert{Labels: models.LabelSet{"alertname": tc.alertname}}},
+					{Alert: models.Alert{Labels: models.LabelSet{"alertname": "Z"}}},
+				}
+				require.ErrorIs(t, formatter.FormatAlerts(alerts), io.ErrClosedPipe)
+				require.Equal(t, 1, out.writes, "formatting must stop after a row write fails")
+			})
+		}
+	})
+
 	t.Run("other output uses simple format", func(t *testing.T) {
 		var out bytes.Buffer
 		formatter.SetOutput(&out)
@@ -95,4 +116,17 @@ type groupErrorWriter struct{}
 
 func (groupErrorWriter) Write([]byte) (int, error) {
 	return 0, io.ErrClosedPipe
+}
+
+type groupFailOnceWriter struct {
+	bytes.Buffer
+	writes int
+}
+
+func (writer *groupFailOnceWriter) Write(p []byte) (int, error) {
+	writer.writes++
+	if writer.writes == 1 {
+		return 0, io.ErrClosedPipe
+	}
+	return writer.Buffer.Write(p)
 }
