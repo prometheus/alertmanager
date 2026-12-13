@@ -931,6 +931,11 @@ func TestEmailGetSecret(t *testing.T) {
 	_, err = secretFile.WriteString("secret")
 	require.NoError(t, err, "writing to temp file failed")
 
+	secretFileWithNewline, err := os.CreateTemp("", "smtp-secret-newline")
+	require.NoError(t, err, "creating temp file failed")
+	_, err = secretFileWithNewline.WriteString("secret\n")
+	require.NoError(t, err, "writing to temp file failed")
+
 	for _, tc := range []struct {
 		title     string
 		updateCfg func(*EmailConfig)
@@ -949,6 +954,13 @@ func TestEmailGetSecret(t *testing.T) {
 			updateCfg: func(cfg *EmailConfig) {
 				cfg.AuthSecret = ""
 				cfg.AuthSecretFile = secretFile.Name()
+			},
+		},
+		{
+			title: "secret from file field with trailing newline",
+			updateCfg: func(cfg *EmailConfig) {
+				cfg.AuthSecret = ""
+				cfg.AuthSecretFile = secretFileWithNewline.Name()
 			},
 		},
 		{
