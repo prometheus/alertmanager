@@ -198,3 +198,70 @@ func TestClusterNflogMergeRetainsFiringAlerts(t *testing.T) {
 
 	t.Log(co.Check())
 }
+
+// TestClusterNflogMergeResolvesAlertUnknownToPeer checks that a receiver that
+// tracks alerts one by one is told that each alert it was notified about is
+// resolved, not only that the group is.
+//
+// The second instance only knows alert2, like a replica that was restarted
+// and has so far received only the resend of alert2. Its group timer runs 2s
+// behind the first instance, so when both alerts resolve it flushes first. It
+// sends a resolved notification with alert2 only and records an entry without
+// firing alerts. Without retain-firing-alerts-on-merge the first instance
+// merges that entry, has nothing left to send, and the receiver never learns
+// that alert1 is resolved.
+func TestClusterNflogMergeResolvesAlertUnknownToPeer(t *testing.T) {
+	t.Parallel()
+
+	conf := `
+route:
+  receiver: "default"
+  group_by: []
+  group_wait:      1s
+  group_interval:  4s
+  repeat_interval: 1h
+
+receivers:
+- name: "default"
+  webhook_configs:
+  - url: 'http://%s'
+`
+
+	at := a.NewAcceptanceTest(t, &a.AcceptanceOpts{
+		Tolerance:    1 * time.Second,
+		FeatureFlags: []string{featurecontrol.FeatureRetainFiringAlertsOnMerge},
+	})
+	co := at.Collector("webhook")
+	wh := a.NewWebhook(t, co)
+
+	amc := at.AlertmanagerCluster(fmt.Sprintf(conf, wh.Address()), 2)
+	ams := amc.Members()
+
+	// The first instance flushes at 2s, 6s, 10s. The second one gets alert2 at
+	// 4s, when it is already older than group_wait, so it flushes right away
+	// and then at 8s, 12s.
+	ams[0].Push(a.At(1), a.Alert("alertname", "alert1").Active(1), a.Alert("alertname", "alert2").Active(1))
+	ams[1].Push(a.At(4), a.Alert("alertname", "alert2").Active(1))
+
+	// Both alerts resolve between the flushes at 6s and 8s.
+	ams[0].Push(a.At(7), a.Alert("alertname", "alert1").Active(1, 7), a.Alert("alertname", "alert2").Active(1, 7))
+	ams[1].Push(a.At(7), a.Alert("alertname", "alert2").Active(1, 7))
+
+	co.Want(a.Between(2, 3),
+		a.Alert("alertname", "alert1").Active(1),
+		a.Alert("alertname", "alert2").Active(1),
+	)
+	// The second instance knows only alert2.
+	co.Want(a.Between(8, 9),
+		a.Alert("alertname", "alert2").Active(1, 7),
+	)
+	// Without the feature flag, this notification is never sent.
+	co.Want(a.Between(10, 11),
+		a.Alert("alertname", "alert1").Active(1, 7),
+		a.Alert("alertname", "alert2").Active(1, 7),
+	)
+
+	at.Run("--cluster.peer-timeout=500ms")
+
+	t.Log(co.Check())
+}
