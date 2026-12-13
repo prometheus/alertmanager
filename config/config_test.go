@@ -509,6 +509,41 @@ receivers:
 	require.NoError(t, err)
 }
 
+func TestEmptyChildRoute(t *testing.T) {
+	for _, in := range []string{
+		`
+route:
+  receiver: team-X-mails
+  routes:
+  -
+receivers:
+- name: 'team-X-mails'
+`,
+		`
+route:
+  receiver: team-X-mails
+  routes:
+  - receiver: team-X-mails
+    routes:
+    - receiver: team-X-mails
+    -
+receivers:
+- name: 'team-X-mails'
+`,
+	} {
+		_, err := Load(in)
+
+		expected := "missing route in routes"
+
+		if err == nil {
+			t.Fatalf("no error returned, expected:\n%q", expected)
+		}
+		if err.Error() != expected {
+			t.Errorf("\nexpected:\n%q\ngot:\n%q", expected, err.Error())
+		}
+	}
+}
+
 func TestRootRouteExists(t *testing.T) {
 	in := `
 receivers:
