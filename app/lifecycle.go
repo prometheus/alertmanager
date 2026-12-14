@@ -31,6 +31,10 @@ import (
 // time before running the remaining cleanups.
 const shutdownTimeout = 5 * time.Second
 
+// stateSaveTimeout bounds how long Stop waits for the state store to save the
+// final snapshots of the notification log and the silences.
+const stateSaveTimeout = 5 * time.Second
+
 // Start begins serving HTTP traffic on the listeners established by New.
 // It returns immediately; the listen goroutine signals any error via the
 // channel drained by serveLoop. Subsequent calls are no-ops.

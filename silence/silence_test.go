@@ -56,38 +56,6 @@ func requireStatesEqual(t *testing.T, expected, actual state, msgAndArgs ...any)
 	}
 }
 
-func TestOptionsValidate(t *testing.T) {
-	cases := []struct {
-		options *Options
-		err     string
-	}{
-		{
-			options: &Options{
-				Metrics:        prometheus.NewRegistry(),
-				SnapshotReader: &bytes.Buffer{},
-			},
-		},
-		{
-			options: &Options{
-				Metrics:      prometheus.NewRegistry(),
-				SnapshotFile: "test.bkp",
-			},
-		},
-		{
-			options: &Options{
-				Metrics:        prometheus.NewRegistry(),
-				SnapshotFile:   "test bkp",
-				SnapshotReader: &bytes.Buffer{},
-			},
-			err: "only one of SnapshotFile and SnapshotReader must be set",
-		},
-	}
-
-	for _, c := range cases {
-		checkErr(t, c.err, c.options.validate())
-	}
-}
-
 func TestLogSilence(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))

@@ -37,9 +37,10 @@ import (
 	"github.com/prometheus/alertmanager/nflog/nflogpb"
 	"github.com/prometheus/alertmanager/silence"
 	pb "github.com/prometheus/alertmanager/silence/silencepb"
+	"github.com/prometheus/alertmanager/statestore"
 )
 
-// memStateStore is a StateStore that keeps the snapshots in memory.
+// memStateStore is a statestore.Store that keeps the snapshots in memory.
 type memStateStore struct {
 	// saveWait makes Save wait that long, or until its context is done.
 	saveWait time.Duration
@@ -119,13 +120,20 @@ var testReceiver = &nflogpb.Receiver{GroupName: "default", Integration: "webhook
 
 const testGroupKey = "{}:{}"
 
+// storeWith returns a store that has the snapshot saved under name.
+func storeWith(name string, snapshot []byte) *memStateStore {
+	s := newMemStateStore()
+	s.set(name, snapshot)
+	return s
+}
+
 func newTestNflog(t *testing.T, snapshot []byte) *nflog.Log {
 	t.Helper()
 	l, err := nflog.New(nflog.Options{
-		SnapshotReader: bytes.NewReader(snapshot),
-		Retention:      time.Hour,
-		Logger:         promslog.NewNopLogger(),
-		Metrics:        prometheus.NewRegistry(),
+		Store:     storeWith(statestore.NotificationLog, snapshot),
+		Retention: time.Hour,
+		Logger:    promslog.NewNopLogger(),
+		Metrics:   prometheus.NewRegistry(),
 	})
 	require.NoError(t, err)
 	return l
@@ -134,10 +142,10 @@ func newTestNflog(t *testing.T, snapshot []byte) *nflog.Log {
 func newTestSilences(t *testing.T, snapshot []byte) *silence.Silences {
 	t.Helper()
 	s, err := silence.New(silence.Options{
-		SnapshotReader: bytes.NewReader(snapshot),
-		Retention:      time.Hour,
-		Logger:         promslog.NewNopLogger(),
-		Metrics:        prometheus.NewRegistry(),
+		Store:     storeWith(statestore.Silences, snapshot),
+		Retention: time.Hour,
+		Logger:    promslog.NewNopLogger(),
+		Metrics:   prometheus.NewRegistry(),
 	})
 	require.NoError(t, err)
 	return s
@@ -242,19 +250,19 @@ func counterValue(reg *prometheus.Registry, name string) float64 {
 func TestApp_StateStore(t *testing.T) {
 	nflogData, silencesData, loadedID := testSnapshots(t)
 	store := newMemStateStore()
-	store.set(StateNflog, nflogData)
-	store.set(StateSilences, silencesData)
+	store.set(statestore.NotificationLog, nflogData)
+	store.set(statestore.Silences, silencesData)
 
 	opts := testOptions(t)
 	opts.StateStore = store
 	// Snapshot files in DataDir must be ignored: these would fail to load.
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		require.NoError(t, os.WriteFile(filepath.Join(opts.DataDir, name), []byte("not a snapshot"), 0o600))
 	}
 
 	a, err := New(opts)
 	require.NoError(t, err)
-	require.Equal(t, []string{StateNflog, StateSilences}, store.loads)
+	require.Equal(t, []string{statestore.NotificationLog, statestore.Silences}, store.loads)
 	require.NoError(t, a.Start())
 	waitHealthy(t, a.Addr())
 
@@ -264,7 +272,7 @@ func TestApp_StateStore(t *testing.T) {
 	require.NoError(t, a.Stop(t.Context()))
 
 	// Shutdown saves both states to the store.
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		_, saves := store.get(name)
 		require.Equal(t, 1, saves, "%s was not saved exactly once on shutdown", name)
 		b, err := os.ReadFile(filepath.Join(opts.DataDir, name))
@@ -274,8 +282,8 @@ func TestApp_StateStore(t *testing.T) {
 	for _, err := range store.ctxErrs() {
 		require.NoError(t, err)
 	}
-	gotNflog, _ := store.get(StateNflog)
-	gotSilences, _ := store.get(StateSilences)
+	gotNflog, _ := store.get(statestore.NotificationLog)
+	gotSilences, _ := store.get(statestore.Silences)
 	requireSnapshots(t, gotNflog, gotSilences, loadedID, createdID)
 
 	// A new instance on another DataDir with the same store gets the state.
@@ -290,12 +298,23 @@ func TestApp_StateStore(t *testing.T) {
 }
 
 // TestApp_WithoutStateStore checks that without a StateStore the snapshots
-// are still loaded from and saved to the files in DataDir.
+// are loaded from and saved to the files in DataDir, with the same names as
+// in earlier versions.
 func TestApp_WithoutStateStore(t *testing.T) {
-	nflogData, silencesData, loadedID := testSnapshots(t)
+	_, silencesData, loadedID := testSnapshots(t)
+	// The notification log also has an expired entry, so the saved
+	// snapshot differs from the loaded one.
+	l := newTestNflog(t, nil)
+	require.NoError(t, l.Log(testReceiver, testGroupKey, []uint64{1}, nil, nil, nil, 0))
+	expiredReceiver := &nflogpb.Receiver{GroupName: "expired", Integration: "webhook", Idx: 0}
+	require.NoError(t, l.Log(expiredReceiver, testGroupKey, []uint64{2}, nil, nil, nil, time.Nanosecond))
+	var buf bytes.Buffer
+	_, err := l.Snapshot(&buf)
+	require.NoError(t, err)
+
 	opts := testOptions(t)
-	require.NoError(t, os.WriteFile(filepath.Join(opts.DataDir, StateNflog), nflogData, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(opts.DataDir, StateSilences), silencesData, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(opts.DataDir, "nflog"), buf.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(opts.DataDir, "silences"), silencesData, 0o600))
 
 	a, err := New(opts)
 	require.NoError(t, err)
@@ -305,11 +324,21 @@ func TestApp_WithoutStateStore(t *testing.T) {
 	createdID := createSilence(t, a.Addr(), "created")
 	require.NoError(t, a.Stop(t.Context()))
 
-	gotNflog, err := os.ReadFile(filepath.Join(opts.DataDir, StateNflog))
+	entries, err := os.ReadDir(opts.DataDir)
 	require.NoError(t, err)
-	gotSilences, err := os.ReadFile(filepath.Join(opts.DataDir, StateSilences))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	require.ElementsMatch(t, []string{"alertmanager.yml", "nflog", "silences"}, names)
+
+	gotNflog, err := os.ReadFile(filepath.Join(opts.DataDir, "nflog"))
+	require.NoError(t, err)
+	gotSilences, err := os.ReadFile(filepath.Join(opts.DataDir, "silences"))
 	require.NoError(t, err)
 	requireSnapshots(t, gotNflog, gotSilences, loadedID, createdID)
+	_, err = newTestNflog(t, gotNflog).Query(nflog.QGroupKey(testGroupKey), nflog.QReceiver(expiredReceiver))
+	require.ErrorIs(t, err, nflog.ErrNotFound, "the expired entry was not garbage collected")
 }
 
 // TestApp_StateStoreEmpty checks that a store with nothing saved yet starts
@@ -324,7 +353,7 @@ func TestApp_StateStoreEmpty(t *testing.T) {
 	waitHealthy(t, a.Addr())
 	require.NoError(t, a.Stop(t.Context()))
 
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		data, saves := store.get(name)
 		require.Equal(t, 1, saves)
 		require.Empty(t, data)
@@ -332,7 +361,7 @@ func TestApp_StateStoreEmpty(t *testing.T) {
 }
 
 func TestApp_StateStoreLoadError(t *testing.T) {
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		t.Run(name, func(t *testing.T) {
 			store := newMemStateStore()
 			store.loadErr[name] = errors.New("store unavailable")
@@ -340,7 +369,7 @@ func TestApp_StateStoreLoadError(t *testing.T) {
 			opts := testOptions(t)
 			opts.StateStore = store
 			_, err := New(opts)
-			require.EqualError(t, err, "unable to load "+name+" state: store unavailable")
+			require.ErrorIs(t, err, store.loadErr[name])
 		})
 	}
 }
@@ -348,7 +377,7 @@ func TestApp_StateStoreLoadError(t *testing.T) {
 // TestApp_StateStoreCorruptState checks that corrupt data from the store
 // fails New with the same error as a corrupt snapshot file.
 func TestApp_StateStoreCorruptState(t *testing.T) {
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		t.Run(name, func(t *testing.T) {
 			corrupt := []byte("not a snapshot")
 
@@ -381,17 +410,17 @@ func TestApp_StateStoreMaintenance(t *testing.T) {
 	waitHealthy(t, a.Addr())
 
 	require.Eventually(t, func() bool {
-		_, n := store.get(StateNflog)
-		_, s := store.get(StateSilences)
+		_, n := store.get(statestore.NotificationLog)
+		_, s := store.get(statestore.Silences)
 		return n >= 2 && s >= 2
 	}, 5*time.Second, 10*time.Millisecond)
 
 	id := createSilence(t, a.Addr(), "created")
 	require.Eventually(t, func() bool {
-		data, _ := store.get(StateSilences)
+		data, _ := store.get(statestore.Silences)
 		s, err := silence.New(silence.Options{
-			SnapshotReader: bytes.NewReader(data),
-			Metrics:        prometheus.NewRegistry(),
+			Store:   storeWith(statestore.Silences, data),
+			Metrics: prometheus.NewRegistry(),
 		})
 		if err != nil {
 			return false
@@ -446,7 +475,7 @@ func TestApp_StateStoreStopWaitsForSave(t *testing.T) {
 	createSilence(t, a.Addr(), "created")
 
 	require.NoError(t, a.Stop(t.Context()))
-	for _, name := range []string{StateNflog, StateSilences} {
+	for _, name := range []string{statestore.NotificationLog, statestore.Silences} {
 		_, saves := store.get(name)
 		require.Equal(t, 1, saves, "%s was not saved", name)
 	}
@@ -480,93 +509,4 @@ func TestApp_StateStoreStopTimeout(t *testing.T) {
 	for _, err := range errs {
 		require.ErrorIs(t, err, context.Canceled)
 	}
-}
-
-type fakeSnapshotter struct {
-	calls   []string
-	gcErr   error
-	snapErr error
-}
-
-func (f *fakeSnapshotter) GC() (int, error) {
-	f.calls = append(f.calls, "gc")
-	return 0, f.gcErr
-}
-
-func (f *fakeSnapshotter) Snapshot(w io.Writer) (int64, error) {
-	f.calls = append(f.calls, "snapshot")
-	if f.snapErr != nil {
-		return 2, f.snapErr
-	}
-	n, err := w.Write([]byte("snap"))
-	return int64(n), err
-}
-
-type ctxKey struct{}
-
-// TestSaveState checks that the maintenance with a StateStore does what the
-// default maintenance does: GC, then a snapshot, which is not written if GC
-// or the snapshot fails.
-func TestSaveState(t *testing.T) {
-	require.Nil(t, saveState(t.Context(), nil, StateNflog, &fakeSnapshotter{}))
-
-	errGC := errors.New("gc failed")
-	errSnap := errors.New("snapshot failed")
-	errSave := errors.New("save failed")
-	for _, tc := range []struct {
-		name      string
-		gcErr     error
-		snapErr   error
-		saveErr   error
-		wantCalls []string
-		wantSize  int64
-		wantErr   error
-		wantSaved bool
-	}{
-		{name: "ok", wantCalls: []string{"gc", "snapshot"}, wantSize: 4, wantSaved: true},
-		{name: "gc error", gcErr: errGC, wantCalls: []string{"gc"}, wantErr: errGC},
-		{name: "snapshot error", snapErr: errSnap, wantCalls: []string{"gc", "snapshot"}, wantSize: 2, wantErr: errSnap},
-		{name: "save error", saveErr: errSave, wantCalls: []string{"gc", "snapshot"}, wantSize: 4, wantErr: errSave},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newMemStateStore()
-			store.saveErr = tc.saveErr
-			snap := &fakeSnapshotter{gcErr: tc.gcErr, snapErr: tc.snapErr}
-			ctx := context.WithValue(t.Context(), ctxKey{}, "maintenance")
-			var gotCtx context.Context
-			fn := saveState(ctx, saveCtxRecorder{store, &gotCtx}, StateSilences, snap)
-			require.NotNil(t, fn)
-
-			size, err := fn()
-			require.Equal(t, tc.wantCalls, snap.calls)
-			require.Equal(t, tc.wantSize, size)
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			if tc.saveErr != nil {
-				require.EqualError(t, err, "unable to save silences state: save failed")
-			}
-			data, saves := store.get(StateSilences)
-			if tc.wantSaved {
-				require.Equal(t, 1, saves)
-				require.Equal(t, "snap", string(data))
-				require.Equal(t, "maintenance", gotCtx.Value(ctxKey{}))
-			} else {
-				require.Zero(t, saves)
-			}
-		})
-	}
-}
-
-// saveCtxRecorder records the context passed to Save.
-type saveCtxRecorder struct {
-	*memStateStore
-	ctx *context.Context
-}
-
-func (r saveCtxRecorder) Save(ctx context.Context, name string, data []byte) error {
-	*r.ctx = ctx
-	return r.memStateStore.Save(ctx, name, data)
 }

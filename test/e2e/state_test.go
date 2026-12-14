@@ -31,9 +31,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/prometheus/alertmanager/app"
+	"github.com/prometheus/alertmanager/statestore"
 )
 
-// memStateStore is an app.StateStore that keeps the snapshots in memory.
+// memStateStore is a statestore.Store that keeps the snapshots in memory.
 type memStateStore struct {
 	mtx  sync.Mutex
 	data map[string][]byte
@@ -65,7 +66,7 @@ type stateTestInstance struct {
 	reg *prometheus.Registry
 }
 
-func startStateTestInstance(t *testing.T, webhookURL string, store app.StateStore) stateTestInstance {
+func startStateTestInstance(t *testing.T, webhookURL string, store statestore.Store) stateTestInstance {
 	t.Helper()
 	configPath := filepath.Join(t.TempDir(), "alertmanager.yml")
 	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, `route:
@@ -126,7 +127,7 @@ func (i stateTestInstance) waitNflogQueried(t *testing.T) {
 // been saved to the store, that is, until a sent notification has been logged.
 func waitNflogSaved(t *testing.T, store *memStateStore) {
 	t.Helper()
-	require.Eventually(t, func() bool { return len(store.get(app.StateNflog)) > 0 }, requestTimeout, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.get(statestore.NotificationLog)) > 0 }, requestTimeout, 10*time.Millisecond)
 }
 
 func (i stateTestInstance) silences(t *testing.T) string {
@@ -182,8 +183,8 @@ func TestStateStoreRestartOnEmptyDataDir(t *testing.T) {
 	require.Equal(t, int64(1), notifications.Load())
 	silenceID := createV2Silence(t, first.instance, "Other", time.Now().Add(time.Hour))
 	first.stop(t)
-	require.NotEmpty(t, store.get(app.StateNflog))
-	require.NotEmpty(t, store.get(app.StateSilences))
+	require.NotEmpty(t, store.get(statestore.NotificationLog))
+	require.NotEmpty(t, store.get(statestore.Silences))
 
 	// A new instance with the same store, on an empty DataDir, keeps the
 	// silence and does not notify about the same alert again.

@@ -24,7 +24,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +42,7 @@ import (
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/provider/mem"
 	"github.com/prometheus/alertmanager/silence"
+	"github.com/prometheus/alertmanager/statestore"
 	"github.com/prometheus/alertmanager/tracing"
 	"github.com/prometheus/alertmanager/ui"
 )
@@ -278,16 +278,15 @@ func (a *App) setup() error {
 		return nil
 	})
 
-	nflogFile, nflogReader, err := loadState(opts, StateNflog)
-	if err != nil {
-		return err
+	stateStore := opts.StateStore
+	if stateStore == nil {
+		stateStore = statestore.NewFileStore(opts.DataDir)
 	}
 	notificationLogOpts := nflog.Options{
-		SnapshotFile:   nflogFile,
-		SnapshotReader: nflogReader,
-		Retention:      opts.Retention,
-		Logger:         logger.With("component", "nflog"),
-		Metrics:        reg,
+		Store:     stateStore,
+		Retention: opts.Retention,
+		Logger:    logger.With("component", "nflog"),
+		Metrics:   reg,
 	}
 	notificationLog, err := nflog.New(notificationLogOpts)
 	if err != nil {
@@ -298,13 +297,10 @@ func (a *App) setup() error {
 		notificationLog.SetBroadcast(c.Broadcast)
 	}
 
-	// Saves to the StateStore get saveCtx. With a StateStore the snapshot
-	// file is not written, but the path is still passed: it enables the
-	// final maintenance run on shutdown.
+	// Saves to the state store get saveCtx.
 	saveCtx, cancelSave := context.WithCancel(context.Background())
-	nflogMaintenance := saveState(saveCtx, opts.StateStore, StateNflog, notificationLog)
 	wg.Go(func() {
-		notificationLog.Maintenance(opts.MaintenanceInterval, filepath.Join(opts.DataDir, StateNflog), stopc, nflogMaintenance)
+		notificationLog.Maintenance(saveCtx, opts.MaintenanceInterval, stopc)
 	})
 
 	// Register the maintenance teardown as soon as the first maintenance
@@ -315,7 +311,7 @@ func (a *App) setup() error {
 	// wg.Wait blocks until they have all exited; both the nflog and
 	// (subsequently started) silence maintenance goroutines are covered.
 	// Each of them takes a final snapshot on exit; saveCtx is cancelled
-	// if a StateStore does not save them within stateSaveTimeout.
+	// if the state store does not save them within stateSaveTimeout.
 	a.onStop("maintenance", func() error {
 		close(stopc)
 		timer := time.AfterFunc(stateSaveTimeout, cancelSave)
@@ -325,14 +321,9 @@ func (a *App) setup() error {
 		return nil
 	})
 
-	silencesFile, silencesReader, err := loadState(opts, StateSilences)
-	if err != nil {
-		return err
-	}
 	silenceOpts := silence.Options{
-		SnapshotFile:   silencesFile,
-		SnapshotReader: silencesReader,
-		Retention:      opts.Retention,
+		Store:     stateStore,
+		Retention: opts.Retention,
 		Limits: silence.Limits{
 			MaxSilences:         func() int { return opts.MaxSilences },
 			MaxSilenceSizeBytes: func() int { return opts.MaxSilenceSizeBytes },
@@ -352,9 +343,8 @@ func (a *App) setup() error {
 	}
 
 	// Start providers before the router potentially sends updates.
-	silencesMaintenance := saveState(saveCtx, opts.StateStore, StateSilences, silences)
 	wg.Go(func() {
-		silences.Maintenance(opts.MaintenanceInterval, filepath.Join(opts.DataDir, StateSilences), stopc, silencesMaintenance)
+		silences.Maintenance(saveCtx, opts.MaintenanceInterval, stopc)
 	})
 
 	silencer := silence.NewSilencer(silences, logger, eventRec)

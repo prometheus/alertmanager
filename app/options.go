@@ -25,6 +25,7 @@ import (
 
 	"github.com/prometheus/alertmanager/cluster"
 	"github.com/prometheus/alertmanager/featurecontrol"
+	"github.com/prometheus/alertmanager/statestore"
 )
 
 // DefaultClusterAddr is the default listen address used when the operator
@@ -108,9 +109,16 @@ type Options struct {
 	Lifecycle LifecycleNotifier
 
 	// StateStore keeps the snapshots of the notification log and the
-	// silences instead of the files in DataDir. A nil value keeps them in
-	// DataDir. DataDir is still required and created.
-	StateStore StateStore
+	// silences. A nil value keeps them in files in DataDir, like the
+	// binary does. DataDir is still required and created.
+	//
+	// New calls Load once for each snapshot. Save is called after each
+	// maintenance run (see MaintenanceInterval) and once more by Stop.
+	// Stop cancels the context of Save if the final snapshots are not saved
+	// within 5 seconds, and waits for Save to return. The context of Load is
+	// never cancelled, so a store that can block should apply its own
+	// timeout.
+	StateStore statestore.Store
 
 	// Reload triggers a configuration reload each time it receives a
 	// value. The binary translates SIGHUP into sends on this channel;
