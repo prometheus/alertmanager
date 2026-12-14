@@ -133,12 +133,47 @@ func (a *Alerts) gcLimitBuckets() {
 	}
 }
 
+// BatchTx provides locked access to Alerts across multiple operations within a
+// single Batch call. It must not be used concurrently or after Batch returns.
+type BatchTx struct {
+	alerts *Alerts
+}
+
+// Batch executes fn while holding the store mutex once for the entire batch.
+func (a *Alerts) Batch(fn func(tx *BatchTx)) {
+	a.Lock()
+	defer a.Unlock()
+
+	fn(&BatchTx{alerts: a})
+}
+
+// Get returns the Alert with the matching fingerprint, or ErrNotFound.
+func (tx *BatchTx) Get(fp model.Fingerprint) (*alert.Alert, error) {
+	return tx.alerts.get(fp)
+}
+
+// Set unconditionally sets the alert in memory.
+func (tx *BatchTx) Set(alrt *alert.Alert) error {
+	_, err := tx.Swap(alrt)
+	return err
+}
+
+// Swap unconditionally sets the alert in memory, like Set, and returns the
+// alert it replaced, or nil if no alert with the same fingerprint was stored.
+func (tx *BatchTx) Swap(alrt *alert.Alert) (*alert.Alert, error) {
+	return tx.alerts.swap(alrt)
+}
+
 // Get returns the Alert with the matching fingerprint, or an error if it is
 // not found.
 func (a *Alerts) Get(fp model.Fingerprint) (*alert.Alert, error) {
 	a.Lock()
 	defer a.Unlock()
 
+	return a.get(fp)
+}
+
+func (a *Alerts) get(fp model.Fingerprint) (*alert.Alert, error) {
 	alrt, prs := a.alerts[fp]
 	if !prs {
 		return nil, ErrNotFound
@@ -158,6 +193,10 @@ func (a *Alerts) Swap(alrt *alert.Alert) (*alert.Alert, error) {
 	a.Lock()
 	defer a.Unlock()
 
+	return a.swap(alrt)
+}
+
+func (a *Alerts) swap(alrt *alert.Alert) (*alert.Alert, error) {
 	if a.destroyed {
 		return nil, ErrDestroyed
 	}
