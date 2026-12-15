@@ -59,6 +59,21 @@ phone_number: phone
 			err: true,
 		},
 		{
+			// at most one of 'target_arn', 'topic_arn' or 'phone_number' must be provided without sigv4.
+			in: `target_arn: target
+phone_number: phone
+`,
+			err: true,
+		},
+		{
+			// at most one of 'target_arn', 'topic_arn' or 'phone_number' must be provided without sigv4.
+			in: `topic_arn: topic
+target_arn: target
+phone_number: phone
+`,
+			err: true,
+		},
+		{
 			// one of 'target_arn', 'topic_arn' or 'phone_number' must be provided without sigv4.
 			in:  "{}",
 			err: true,
