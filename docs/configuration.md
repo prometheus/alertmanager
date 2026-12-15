@@ -1464,6 +1464,11 @@ OpsGenie notifications are sent via the [OpsGenie API](https://docs.opsgenie.com
 responders:
   [ - <responder> ... ]
 
+# List of teams and users the alert is made visible to, without notifying
+# them. Sent as `visibleTo` in the OpsGenie create alert request.
+visible_to:
+  [ - <visible_to> ... ]
+
 # Comma separated list of tags attached to the notifications.
 [ tags: <tmpl_string> ]
 
@@ -1500,6 +1505,18 @@ responders:
 # The `teams` responder is configured using the `name` field above.
 # This field can contain a comma-separated list of team names.
 # If the list is empty, no responders are configured.
+type: <tmpl_string>
+```
+
+#### `<visible_to>`
+
+```yaml
+# Exactly one of these fields should be defined.
+[ id: <tmpl_string> ]
+[ name: <tmpl_string> ]
+[ username: <tmpl_string> ]
+
+# One of `team` or `user`.
 type: <tmpl_string>
 ```
 

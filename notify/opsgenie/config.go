@@ -35,7 +35,10 @@ var DefaultOpsGenieConfig = OpsGenieConfig{
 	// TODO: Add a details field with all the alerts.
 }
 
-var opsgenieTypeMatcher = regexp.MustCompile(opsgenieValidTypesRe)
+var (
+	opsgenieTypeMatcher          = regexp.MustCompile(opsgenieValidTypesRe)
+	opsgenieVisibleToTypeMatcher = regexp.MustCompile(opsgenieVisibleToValidTypesRe)
+)
 
 // OpsGenieConfig configures notifications via OpsGenie.
 type OpsGenieConfig struct {
@@ -52,6 +55,7 @@ type OpsGenieConfig struct {
 	Details      map[string]string         `yaml:"details,omitempty" json:"details,omitempty"`
 	Entity       string                    `yaml:"entity,omitempty" json:"entity,omitempty"`
 	Responders   []OpsGenieConfigResponder `yaml:"responders,omitempty" json:"responders,omitempty"`
+	VisibleTo    []OpsGenieConfigVisibleTo `yaml:"visible_to,omitempty" json:"visible_to,omitempty"`
 	Actions      string                    `yaml:"actions,omitempty" json:"actions,omitempty"`
 	Tags         string                    `yaml:"tags,omitempty" json:"tags,omitempty"`
 	Note         string                    `yaml:"note,omitempty" json:"note,omitempty"`
@@ -59,7 +63,10 @@ type OpsGenieConfig struct {
 	UpdateAlerts bool                      `yaml:"update_alerts,omitempty" json:"update_alerts,omitempty"`
 }
 
-const opsgenieValidTypesRe = `^(team|teams|user|escalation|schedule)$`
+const (
+	opsgenieValidTypesRe          = `^(team|teams|user|escalation|schedule)$`
+	opsgenieVisibleToValidTypesRe = `^(team|user)$`
+)
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface.
 func (c *OpsGenieConfig) UnmarshalYAML(unmarshal func(any) error) error {
@@ -94,6 +101,26 @@ func (c *OpsGenieConfig) Validate() error {
 		}
 	}
 
+	for _, v := range c.VisibleTo {
+		set := 0
+		for _, f := range []string{v.ID, v.Name, v.Username} {
+			if f != "" {
+				set++
+			}
+		}
+		if set != 1 {
+			return fmt.Errorf("opsGenieConfig visible_to entry %v has to have exactly one of id, username or name specified", v)
+		}
+
+		isTemplated, err := amcommoncfg.ContainsTemplating(v.Type)
+		if err != nil {
+			return fmt.Errorf("opsGenieConfig visible_to entry %v type contains invalid template syntax: %w", v, err)
+		}
+		if !isTemplated && !opsgenieVisibleToTypeMatcher.MatchString(strings.ToLower(v.Type)) {
+			return fmt.Errorf("opsGenieConfig visible_to entry %v type does not match valid options %s", v, opsgenieVisibleToValidTypesRe)
+		}
+	}
+
 	return nil
 }
 
@@ -104,5 +131,18 @@ type OpsGenieConfigResponder struct {
 	Username string `yaml:"username,omitempty" json:"username,omitempty"`
 
 	// team, user, escalation, schedule etc.
+	Type string `yaml:"type,omitempty" json:"type,omitempty"`
+}
+
+// OpsGenieConfigVisibleTo is a team or user the alert is made visible to
+// without notifying them. It is kept apart from OpsGenieConfigResponder
+// because the two accept different types.
+type OpsGenieConfigVisibleTo struct {
+	// Exactly one of those 3 should be filled.
+	ID       string `yaml:"id,omitempty" json:"id,omitempty"`
+	Name     string `yaml:"name,omitempty" json:"name,omitempty"`
+	Username string `yaml:"username,omitempty" json:"username,omitempty"`
+
+	// team or user.
 	Type string `yaml:"type,omitempty" json:"type,omitempty"`
 }

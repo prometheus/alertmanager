@@ -85,6 +85,75 @@ api_url: http://example.com
 `,
 			err: true,
 		},
+		{
+			name: "valid visible_to",
+			in: `api_key: xyz
+visible_to:
+- id: foo
+  type: Team
+- username: fred
+  type: user
+api_url: http://example.com
+`,
+		},
+		{
+			name: "valid visible_to templated",
+			in: `api_key: xyz
+visible_to:
+- name: '{{ .CommonLabels.team }}'
+  type: '{{ .CommonLabels.kind }}'
+api_url: http://example.com
+`,
+		},
+		{
+			name: "visible_to type not allowed",
+			in: `api_key: xyz
+visible_to:
+- name: foo
+  type: escalation
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
+			name: "visible_to type missing",
+			in: `api_key: xyz
+visible_to:
+- name: foo
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
+			name: "visible_to without identifier",
+			in: `api_key: xyz
+visible_to:
+- type: team
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
+			name: "visible_to with several identifiers",
+			in: `api_key: xyz
+visible_to:
+- id: foo
+  name: bar
+  type: team
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
+			name: "visible_to invalid type template",
+			in: `api_key: xyz
+visible_to:
+- id: foo
+  type: "{{/* invalid comment }}team"
+api_url: http://example.com
+`,
+			err: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var cfg OpsGenieConfig

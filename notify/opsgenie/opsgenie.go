@@ -66,6 +66,7 @@ type opsGenieCreateMessage struct {
 	Details     map[string]string                `json:"details"`
 	Source      string                           `json:"source"`
 	Responders  []opsGenieCreateMessageResponder `json:"responders,omitempty"`
+	VisibleTo   []opsGenieCreateMessageVisibleTo `json:"visibleTo,omitempty"`
 	Tags        []string                         `json:"tags,omitempty"`
 	Note        string                           `json:"note,omitempty"`
 	Priority    string                           `json:"priority,omitempty"`
@@ -78,6 +79,13 @@ type opsGenieCreateMessageResponder struct {
 	Name     string `json:"name,omitempty"`
 	Username string `json:"username,omitempty"`
 	Type     string `json:"type"` // team, user, escalation, schedule etc.
+}
+
+type opsGenieCreateMessageVisibleTo struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Username string `json:"username,omitempty"`
+	Type     string `json:"type"` // team or user.
 }
 
 type opsGenieCloseMessage struct {
@@ -216,6 +224,21 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 			responders = append(responders, responder)
 		}
 
+		var visibleTo []opsGenieCreateMessageVisibleTo
+		for _, v := range n.conf.VisibleTo {
+			entry := opsGenieCreateMessageVisibleTo{
+				ID:       tmpl(v.ID),
+				Name:     tmpl(v.Name),
+				Username: tmpl(v.Username),
+				Type:     strings.ToLower(tmpl(v.Type)),
+			}
+			if entry.ID == "" && entry.Name == "" && entry.Username == "" {
+				// Nothing to point at, so Opsgenie would reject the request.
+				continue
+			}
+			visibleTo = append(visibleTo, entry)
+		}
+
 		msg := &opsGenieCreateMessage{
 			Alias:       alias,
 			Message:     message,
@@ -223,6 +246,7 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 			Details:     details,
 			Source:      tmpl(n.conf.Source),
 			Responders:  responders,
+			VisibleTo:   visibleTo,
 			Tags:        safeSplit(tmpl(n.conf.Tags), ","),
 			Note:        tmpl(n.conf.Note),
 			Priority:    tmpl(n.conf.Priority),
