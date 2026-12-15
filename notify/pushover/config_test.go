@@ -14,6 +14,7 @@
 package pushover
 
 import (
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v2"
@@ -108,5 +109,31 @@ monospace: true
 	}
 	if err.Error() != expected {
 		t.Errorf("\nexpected:\n%v\ngot:\n%v", expected, err.Error())
+	}
+}
+
+func TestPushoverRetryExpireTTLValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"retry too short", "retry: 10s\n", "retry must be at least 30 seconds"},
+		{"retry zero", "retry: 0s\n", "retry must be at least 30 seconds"},
+		{"expire zero", "expire: 0s\n", "expire must be positive"},
+		{"expire negative", "expire: -1m\n", "expire must be positive"},
+		{"ttl negative", "ttl: -1m\n", "ttl must not be negative"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := "user_key: 'user key'\ntoken: 'token'\n" + tc.in
+			var cfg PushoverConfig
+			err := yaml.UnmarshalStrict([]byte(in), &cfg)
+			if err == nil {
+				t.Fatalf("no error returned, expected one containing %q", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("expected error containing %q, got %q", tc.want, err.Error())
+			}
+		})
 	}
 }
