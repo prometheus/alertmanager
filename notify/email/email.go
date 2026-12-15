@@ -245,21 +245,9 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 		}
 	}
 
-	// Send the email headers and body.
-	message, err := c.Data()
-	if err != nil {
-		return notify.Retry(0, fmt.Errorf("send DATA command: %w", err), notify.DefaultReason)
-	}
-	closeOnce := sync.OnceValue(func() error {
-		return message.Close()
-	})
-	// Close the message when this method exits in order to not leak resources. Even though we're calling this explicitly
-	// further down, the method may exit before then.
-	defer func() {
-		// If we try close an already-closed writer, it'll send a subsequent request to the server which is invalid.
-		_ = closeOnce()
-	}()
-
+	// Render the whole message before the DATA command. Closing the DATA
+	// writer completes the message, so a template error after that point
+	// would deliver a truncated or empty email.
 	buffer := &bytes.Buffer{}
 	for header, t := range n.conf.Headers {
 		value, err := n.tmpl.ExecuteTextString(t, data)
@@ -307,10 +295,6 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 
 	// TODO: Add some useful headers here, such as URL of the alertmanager
 	// and active/resolved.
-	_, err = message.Write(buffer.Bytes())
-	if err != nil {
-		return notify.Unrecoverable(fmt.Errorf("write headers: %w", err), notify.DefaultReason)
-	}
 
 	if len(n.conf.Text) > 0 {
 		// Text template
@@ -365,6 +349,26 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 	err = multipartWriter.Close()
 	if err != nil {
 		return notify.Unrecoverable(fmt.Errorf("close multipartWriter: %w", err), notify.DefaultReason)
+	}
+
+	// Send the email headers and body.
+	message, err := c.Data()
+	if err != nil {
+		return notify.Retry(0, fmt.Errorf("send DATA command: %w", err), notify.DefaultReason)
+	}
+	closeOnce := sync.OnceValue(func() error {
+		return message.Close()
+	})
+	// Close the message when this method exits in order to not leak resources. Even though we're calling this explicitly
+	// further down, the method may exit before then.
+	defer func() {
+		// If we try close an already-closed writer, it'll send a subsequent request to the server which is invalid.
+		_ = closeOnce()
+	}()
+
+	_, err = message.Write(buffer.Bytes())
+	if err != nil {
+		return notify.Unrecoverable(fmt.Errorf("write headers: %w", err), notify.DefaultReason)
 	}
 
 	_, err = message.Write(multipartBuffer.Bytes())
