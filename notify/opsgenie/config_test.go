@@ -145,6 +145,35 @@ api_url: http://example.com
 			err: true,
 		},
 		{
+			name: "visible_to type template with function",
+			in: `api_key: xyz
+visible_to:
+- id: foo
+  type: '{{ toLower .CommonLabels.kind }}'
+api_url: http://example.com
+`,
+		},
+		{
+			name: "visible_to team with username",
+			in: `api_key: xyz
+visible_to:
+- username: TeamA
+  type: team
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
+			name: "visible_to user with name",
+			in: `api_key: xyz
+visible_to:
+- name: fred
+  type: User
+api_url: http://example.com
+`,
+			err: true,
+		},
+		{
 			name: "visible_to invalid type template",
 			in: `api_key: xyz
 visible_to:

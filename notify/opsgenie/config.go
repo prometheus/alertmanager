@@ -18,10 +18,12 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	tmpltext "text/template"
 
 	commoncfg "github.com/prometheus/common/config"
 
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
+	"github.com/prometheus/alertmanager/template"
 )
 
 // DefaultOpsGenieConfig defines default values for OpsGenie configurations.
@@ -112,15 +114,46 @@ func (c *OpsGenieConfig) Validate() error {
 			return fmt.Errorf("opsGenieConfig visible_to entry %v has to have exactly one of id, username or name specified", v)
 		}
 
-		isTemplated, err := amcommoncfg.ContainsTemplating(v.Type)
+		isTemplated, err := containsTemplating(v.Type)
 		if err != nil {
 			return fmt.Errorf("opsGenieConfig visible_to entry %v type contains invalid template syntax: %w", v, err)
 		}
-		if !isTemplated && !opsgenieVisibleToTypeMatcher.MatchString(strings.ToLower(v.Type)) {
+		if isTemplated {
+			// The rendered type is checked when the notification is built.
+			continue
+		}
+		if !opsgenieVisibleToTypeMatcher.MatchString(strings.ToLower(v.Type)) {
 			return fmt.Errorf("opsGenieConfig visible_to entry %v type does not match valid options %s", v, opsgenieVisibleToValidTypesRe)
+		}
+		if err := v.checkIdentifier(strings.ToLower(v.Type)); err != nil {
+			return fmt.Errorf("opsGenieConfig visible_to entry %v: %w", v, err)
 		}
 	}
 
+	return nil
+}
+
+// containsTemplating reports whether s uses template syntax. Unlike
+// amcommoncfg.ContainsTemplating it parses with the notification template
+// functions, so templates that call helpers such as toLower are accepted.
+func containsTemplating(s string) (bool, error) {
+	if !strings.Contains(s, "{{") {
+		return false, nil
+	}
+	_, err := tmpltext.New("").Funcs(tmpltext.FuncMap(template.DefaultFuncs)).Parse(s)
+	return true, err
+}
+
+// checkIdentifier verifies that the identifier fits the visibility type
+// (already lower-cased): a team is addressed by id or name and a user by id
+// or username.
+func (v OpsGenieConfigVisibleTo) checkIdentifier(typ string) error {
+	switch {
+	case typ == "team" && v.Username != "":
+		return errors.New("a team has to be identified by id or name, not username")
+	case typ == "user" && v.Name != "":
+		return errors.New("a user has to be identified by id or username, not name")
+	}
 	return nil
 }
 

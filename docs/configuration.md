@@ -1516,7 +1516,8 @@ type: <tmpl_string>
 [ name: <tmpl_string> ]
 [ username: <tmpl_string> ]
 
-# One of `team` or `user`.
+# One of `team` or `user`. A team is identified by `id` or `name`, a user by
+# `id` or `username`. At most 50 entries may be left after templating.
 type: <tmpl_string>
 ```
 
