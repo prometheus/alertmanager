@@ -391,6 +391,11 @@ func TestOpsGenieVisibleToRenderedErrors(t *testing.T) {
 			errSub:    `type ""`,
 		},
 		{
+			title:     "type template fails to render",
+			visibleTo: []OpsGenieConfigVisibleTo{{ID: "abc", Type: `{{ template "missing" . }}`}},
+			errSub:    "templating error",
+		},
+		{
 			title:     "rendered team with username",
 			visibleTo: []OpsGenieConfigVisibleTo{{Username: "fred", Type: `{{ "team" }}`}},
 			errSub:    "not username",

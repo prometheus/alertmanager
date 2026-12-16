@@ -236,6 +236,11 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 				Username: tmpl(v.Username),
 				Type:     strings.ToLower(tmpl(v.Type)),
 			}
+			if err != nil {
+				// A failed template renders empty, which would be reported
+				// below as a bad type instead of the actual error.
+				return nil, false, fmt.Errorf("templating error: %w", err)
+			}
 			if entry.ID == "" && entry.Name == "" && entry.Username == "" {
 				// Nothing to point at, so Opsgenie would reject the request.
 				continue
