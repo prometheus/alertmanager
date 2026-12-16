@@ -46,13 +46,14 @@ func (s *Silences) Merge(b []byte) error {
 
 	now := s.nowUTC()
 
+	var replaced []*pb.Silence
 	for _, e := range st {
 		merged, added := s.st.merge(e, now)
 		if merged {
 			if added {
 				s.indexSilence(e.Silence)
 			} else {
-				s.reindexSilence(e.Silence)
+				replaced = append(replaced, e.Silence)
 			}
 			if !cluster.OversizedMessage(b) {
 				// If this is the first we've seen the message and it's
@@ -65,6 +66,7 @@ func (s *Silences) Merge(b []byte) error {
 			}
 		}
 	}
+	s.reindexSilences(replaced)
 	s.updateSizeMetrics()
 	return nil
 }
