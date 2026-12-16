@@ -62,7 +62,7 @@ receivers:
 		alerts := newDispatcherTestAlerts(t)
 		pipeline, recorder := newTestNotificationPipeline(t)
 		dispatcher := newDispatcherForTest(t, alerts, NewRoute(conf.Route, nil), pipeline)
-		dispatcher.Run(time.Now())
+		dispatcher.Start(time.Now())
 		dispatcher.WaitForLoading()
 		synctest.Wait()
 

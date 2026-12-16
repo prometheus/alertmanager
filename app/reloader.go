@@ -241,7 +241,7 @@ func (r *reloader) reload(conf *config.Config) error {
 	r.inhibitor.Store(newInhibitor)
 
 	// The API must not see the dispatcher before its initial alerts are routed.
-	newDispatcher.Run(r.startTime.Add(r.dispatchStartDelay))
+	newDispatcher.Start(r.startTime.Add(r.dispatchStartDelay))
 	r.dispatcher.Store(newDispatcher)
 
 	return nil

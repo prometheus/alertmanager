@@ -211,9 +211,9 @@ func NewDispatcher(
 	return disp
 }
 
-// Run routes the current alerts and returns, leaving later ones to background
-// goroutines. It must not be called concurrently with Stop.
-func (d *Dispatcher) Run(dispatchStartTime time.Time) {
+// Start routes the current alerts before it returns and later ones in the
+// background. It must not be called concurrently with Stop.
+func (d *Dispatcher) Start(dispatchStartTime time.Time) {
 	if !d.state.CompareAndSwap(DispatcherStateUnknown, DispatcherStateWaitingToStart) {
 		return
 	}

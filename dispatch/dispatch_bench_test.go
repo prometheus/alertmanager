@@ -228,7 +228,7 @@ func benchmarkGroups(b *testing.B, numGroups, alertsPerGroup, numTeams, numClust
 	b.ReportAllocs()
 
 	dispatcher, alerts, _ := setupDispatcher(b, route)
-	dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// Pre-populate with stable groups (uses existing helper)
@@ -285,7 +285,7 @@ func benchmarkIngestionUnderGroupsLoad(b *testing.B, numGroupsCallers int, group
 	b.ReportAllocs()
 
 	dispatcher, alerts, _ := setupDispatcher(b, route)
-	dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// Pre-populate 5000 stable groups across routes
@@ -360,7 +360,7 @@ func benchmarkGroupsRouteLabels(b *testing.B, labels model.LabelSet) {
 	)
 	route := buildDeepRouteTree(numTeams, numClusters, numPriorities, labels)
 	d, alerts, _ := setupDispatcher(b, route)
-	d.Run(time.Now())
+	d.Start(time.Now())
 	defer d.Stop()
 
 	ctx := context.Background()
