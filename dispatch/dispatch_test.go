@@ -2097,7 +2097,6 @@ route:
 		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
 		dispatcher.Start(time.Now())
 		defer dispatcher.Stop()
-		<-dispatcher.LoadingDone()
 
 		const (
 			nAlerts = 64 // distinct fingerprints

@@ -68,7 +68,6 @@ type Dispatcher struct {
 
 	timeout func(time.Duration) time.Duration
 
-	loaded   chan struct{}
 	finished sync.WaitGroup
 	ctx      context.Context
 	cancel   func()
@@ -200,7 +199,6 @@ func NewDispatcher(
 		propagator:          otel.GetTextMapPropagator(),
 	}
 	disp.state.Store(DispatcherStateUnknown)
-	disp.loaded = make(chan struct{})
 	disp.ctx, disp.cancel = context.WithCancel(eventrecorder.WithEventRecording(context.Background()))
 
 	if metrics != nil && metrics.alertsCollector != nil {
@@ -228,7 +226,6 @@ func (d *Dispatcher) Start(dispatchStartTime time.Time) {
 	for _, alrt := range initalAlerts {
 		d.routeAlert(d.ctx, alrt)
 	}
-	close(d.loaded)
 
 	d.run(its)
 }
@@ -357,14 +354,6 @@ func (d *Dispatcher) doMaintenance() {
 	}
 }
 
-func (d *Dispatcher) WaitForLoading() {
-	<-d.loaded
-}
-
-func (d *Dispatcher) LoadingDone() <-chan struct{} {
-	return d.loaded
-}
-
 // AlertFilter decides whether an alert belongs in a Groups result and returns
 // the status to report for it. Groups calls the filter once per alert per
 // aggregation group and records the returned status in
@@ -416,11 +405,6 @@ func (ag AlertGroups) Len() int { return len(ag) }
 
 // Groups returns a slice of AlertGroups from the dispatcher's internal state.
 func (d *Dispatcher) Groups(ctx context.Context, routeFilter func(*Route) bool, alertFilter AlertFilter) (AlertGroups, map[model.Fingerprint][]string, error) {
-	select {
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	case <-d.LoadingDone():
-	}
 	groups := AlertGroups{}
 
 	// Keep a list of receivers for an alert to prevent checking each alert

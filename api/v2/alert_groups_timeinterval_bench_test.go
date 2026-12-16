@@ -99,7 +99,6 @@ func BenchmarkGetAlertGroupsHandlerTimeIntervals(b *testing.B) {
 			intervener := timeinterval.NewIntervener(intervals)
 			d := dispatch.NewDispatcher(alerts, dispatch.NewRoute(cfg.Route, nil), nil, intervener, nil, time.Hour, nil, logger, recorder, nil, nil)
 			d.Start(now.Add(time.Hour))
-			d.WaitForLoading()
 			defer d.Stop()
 			groups, _, err := d.Groups(ctx, func(*dispatch.Route) bool { return true }, func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true })
 			require.NoError(b, err)
