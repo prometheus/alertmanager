@@ -355,3 +355,59 @@ func TestSilenceWriteAfterPeerClockAhead(t *testing.T) {
 		})
 	}
 }
+
+// TestSilenceConcurrentWritesAfterPeerClockAhead checks that two replicas
+// writing to the same future-stamped silence at the same time, which gives
+// both writes the same UpdatedAt, converge on the same version.
+func TestSilenceConcurrentWritesAfterPeerClockAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+		b, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+
+		now := a.nowUTC()
+		ahead := now.Add(10 * time.Second)
+		msg, err := marshalMeshSilence(&pb.MeshSilence{
+			Silence: &pb.Silence{
+				Id:          "a",
+				MatcherSets: []*pb.MatcherSet{{Matchers: []*pb.Matcher{{Type: pb.Matcher_EQUAL, Name: "a", Pattern: "b"}}}},
+				StartsAt:    timestamppb.New(now.Add(-time.Minute)),
+				EndsAt:      timestamppb.New(now.Add(time.Hour)),
+				UpdatedAt:   timestamppb.New(ahead),
+				Comment:     "maintenance",
+			},
+			ExpiresAt: timestamppb.New(now.Add(2 * time.Hour)),
+		})
+		require.NoError(t, err)
+		require.NoError(t, a.Merge(msg))
+		require.NoError(t, b.Merge(msg))
+
+		var sentA, sentB [][]byte
+		a.SetBroadcast(func(m []byte) { sentA = append(sentA, m) })
+		b.SetBroadcast(func(m []byte) { sentB = append(sentB, m) })
+
+		// a expires the silence while b edits its comment.
+		require.NoError(t, a.Expire(t.Context(), "a"))
+		sil, err := b.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		sil = cloneSilence(sil)
+		sil.Comment = "updated"
+		require.NoError(t, b.Set(t.Context(), sil))
+		require.Equal(t, "a", sil.Id)
+
+		for _, m := range sentA {
+			require.NoError(t, b.Merge(m))
+		}
+		for _, m := range sentB {
+			require.NoError(t, a.Merge(m))
+		}
+
+		silA, err := a.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		silB, err := b.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		require.Equal(t, ahead.Add(time.Nanosecond), silA.UpdatedAt.AsTime())
+		require.True(t, proto.Equal(silA, silB), "replicas diverged:\n%v\n%v", silA, silB)
+	})
+}
