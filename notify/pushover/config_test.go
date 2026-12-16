@@ -123,11 +123,20 @@ func TestPushoverRetryExpireTTLValidation(t *testing.T) {
 		{"expire zero", "expire: 0s\n", "expire must be positive"},
 		{"expire negative", "expire: -1m\n", "expire must be positive"},
 		{"ttl negative", "ttl: -1m\n", "ttl must not be negative"},
+		{"retry exactly 30s", "retry: 30s\n", ""},
+		{"expire 1s", "expire: 1s\n", ""},
+		{"ttl zero", "ttl: 0s\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := "user_key: 'user key'\ntoken: 'token'\n" + tc.in
 			var cfg PushoverConfig
 			err := yaml.UnmarshalStrict([]byte(in), &cfg)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %q", err.Error())
+				}
+				return
+			}
 			if err == nil {
 				t.Fatalf("no error returned, expected one containing %q", tc.want)
 			}
