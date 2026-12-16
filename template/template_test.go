@@ -16,6 +16,8 @@ package template
 import (
 	tmplhtml "html/template"
 	"net/url"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	tmpltext "text/template"
@@ -309,6 +311,32 @@ func TestData(t *testing.T) {
 			require.Equal(t, tc.exp, got)
 		})
 	}
+}
+
+// The receiver name stays literal in the template data, while the default
+// Alertmanager link escapes it because the receiver filter is a regex.
+func TestReceiverNameWithRegexCharacters(t *testing.T) {
+	u, err := url.Parse("http://example.com")
+	require.NoError(t, err)
+	tmpl, err := FromGlobs([]string{})
+	require.NoError(t, err)
+	tmpl.ExternalURL = u
+
+	data := tmpl.Data("ops[1]", nil, nil, "")
+	require.Equal(t, "ops[1]", data.Receiver)
+
+	link, err := tmpl.ExecuteTextString(`{{ template "__alertmanagerURL" . }}`, data)
+	require.NoError(t, err)
+	_, query, found := strings.Cut(link, "?")
+	require.True(t, found)
+	values, err := url.ParseQuery(query)
+	require.NoError(t, err)
+
+	// The API anchors the receiver filter in the same way.
+	filter, err := regexp.Compile("^(?:" + values.Get("receiver") + ")$")
+	require.NoError(t, err)
+	require.True(t, filter.MatchString("ops[1]"))
+	require.False(t, filter.MatchString("ops1"))
 }
 
 func TestTemplateExpansion(t *testing.T) {
