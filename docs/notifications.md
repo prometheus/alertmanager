@@ -103,6 +103,7 @@ templating.
 | list             | ...any                     | Returns the passed arguments as a slice of interfaces. |
 | match            | pattern, string            | [Regexp.MatchString](https://golang.org/pkg/regexp/#MatchString). Match a string using Regexp. |
 | now              |                            | [time.Now](https://pkg.go.dev/time#Now), returns the current local time. |
+| quoteMeta        | string                     | [regexp.QuoteMeta](https://pkg.go.dev/regexp#QuoteMeta), escapes all regular expression metacharacters. |
 | reReplaceAll     | pattern, replacement, text | [Regexp.ReplaceAllString](http://golang.org/pkg/regexp/#Regexp.ReplaceAllString) Regexp substitution, unanchored. |
 | routeLabels      | name string                | Returns the value of the named route [label](configuration.md#route) for this alert group, or "" if unset. |
 | safeHtml         | text string                | [html/template.HTML](https://golang.org/pkg/html/template/#HTML), Marks string as HTML not requiring auto-escaping. |

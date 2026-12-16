@@ -149,9 +149,9 @@ func TestData(t *testing.T) {
 		exp *Data
 	}{
 		{
-			receiver: "webhook",
+			receiver: "team.a+b",
 			exp: &Data{
-				Receiver:           "webhook",
+				Receiver:           "team.a+b",
 				Status:             "resolved",
 				Alerts:             Alerts{},
 				NotificationReason: "first notification",
@@ -418,6 +418,12 @@ func TestTemplateExpansion(t *testing.T) {
 			title: "Template using reReplaceAll",
 			in:    `{{ reReplaceAll "ab" "AB" "abcdabcda"}}`,
 			exp:   "ABcdABcda",
+		},
+		{
+			title: "Alertmanager URL keeps receiver literal in regex filter",
+			in:    `{{ template "__alertmanagerURL" . }}`,
+			data:  Data{ExternalURL: "http://example.com", Receiver: "team.a+b"},
+			exp:   "http://example.com/#/alerts?receiver=team%5C.a%5C%2Bb",
 		},
 		{
 			title: "Template using urlUnescape",
