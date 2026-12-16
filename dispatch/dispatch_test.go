@@ -362,7 +362,7 @@ time_intervals:
 	}
 	mutedBy := func(t *testing.T) map[string]kinds {
 		t.Helper()
-		alertGroups, _, err := dispatcher.Groups(context.Background(),
+		alertGroups, _, err := dispatcher.Groups(
 			func(*Route) bool { return true },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)
@@ -515,7 +515,7 @@ route:
 	synctest.Wait()
 	require.Len(t, recorder.Alerts(), 7)
 
-	alertGroups, receivers, _ := dispatcher.Groups(context.Background(),
+	alertGroups, receivers, _ := dispatcher.Groups(
 		func(*Route) bool {
 			return true
 		}, func(*alert.Alert, time.Time) (alert.AlertStatus, bool) {
@@ -647,7 +647,7 @@ route:
 	el, ok := route.Routes[0].slot.groups.Load(model.LabelSet{"alertname": "HighErrorRate"}.Fingerprint())
 	require.True(t, ok)
 	require.Equal(t, uint64(1), el.(*aggrGroup).routeLabelsGen.Load(), "the alert must be inserted once, not once per route")
-	groups, receivers, err := dispatcher.Groups(context.Background(),
+	groups, receivers, err := dispatcher.Groups(
 		func(*Route) bool { return true },
 		func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 	)
@@ -658,7 +658,7 @@ route:
 
 	// Filtering by either route finds the shared group.
 	for _, r := range route.Routes {
-		groups, _, err := dispatcher.Groups(context.Background(),
+		groups, _, err := dispatcher.Groups(
 			func(m *Route) bool { return m == r },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)
@@ -863,7 +863,7 @@ route:
 	routeFilter := func(*Route) bool { return true }
 	alertFilter := func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true }
 
-	alertGroups, _, _ := dispatcher.Groups(context.Background(), routeFilter, alertFilter)
+	alertGroups, _, _ := dispatcher.Groups(routeFilter, alertFilter)
 	require.Len(t, alertGroups, 6)
 
 	require.Equal(t, 0.0, testutil.ToFloat64(m.aggrGroupLimitReached))
@@ -880,7 +880,7 @@ route:
 	require.Equal(t, 1.0, testutil.ToFloat64(m.aggrGroupLimitReached))
 
 	// Verify there are still only 6 groups.
-	alertGroups, _, _ = dispatcher.Groups(context.Background(), routeFilter, alertFilter)
+	alertGroups, _, _ = dispatcher.Groups(routeFilter, alertFilter)
 	require.Len(t, alertGroups, 6)
 }
 
@@ -970,7 +970,7 @@ route:
 			}
 			return alert.AlertStatus{State: alert.AlertStateSuppressed, SilencedBy: []string{fmt.Sprintf("sil-%d", calls)}}, true
 		}
-		groups, _, err := dispatcher.Groups(context.Background(), func(*Route) bool { return true }, filter)
+		groups, _, err := dispatcher.Groups(func(*Route) bool { return true }, filter)
 		require.NoError(t, err)
 
 		require.Equal(t, 5, calls, "filter must run once per alert per group")
@@ -2123,7 +2123,7 @@ route:
 		// Wait until the ingestion goroutines have drained the provider.
 		synctest.Wait()
 
-		groups, _, err := dispatcher.Groups(context.Background(),
+		groups, _, err := dispatcher.Groups(
 			func(*Route) bool { return true },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)

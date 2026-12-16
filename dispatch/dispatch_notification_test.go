@@ -119,7 +119,7 @@ func newDispatcherForTest(t *testing.T, alerts *mem.Alerts, route *Route, stage 
 
 func dispatcherTestGroups(t *testing.T, dispatcher *Dispatcher) AlertGroups {
 	t.Helper()
-	groups, _, err := dispatcher.Groups(context.Background(),
+	groups, _, err := dispatcher.Groups(
 		func(*Route) bool { return true },
 		func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 	)

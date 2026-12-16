@@ -197,7 +197,7 @@ func populateGroups(b *testing.B, d *Dispatcher, alerts *mem.Alerts, numGroups, 
 
 	// Wait for dispatcher to create all expected groups
 	require.Eventually(b, func() bool {
-		groups, _, _ := d.Groups(ctx,
+		groups, _, _ := d.Groups(
 			func(*Route) bool { return true },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)
@@ -234,8 +234,6 @@ func benchmarkGroups(b *testing.B, numGroups, alertsPerGroup, numTeams, numClust
 	// Pre-populate with stable groups (uses existing helper)
 	populateGroups(b, dispatcher, alerts, numGroups, alertsPerGroup, numTeams, numClusters, numPriorities, numGroups)
 
-	ctx := context.Background()
-
 	routeFilter := func(*Route) bool { return true }
 	alertFilter := func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true }
 
@@ -243,7 +241,7 @@ func benchmarkGroups(b *testing.B, numGroups, alertsPerGroup, numTeams, numClust
 
 	// Measure Groups() API latency
 	for b.Loop() {
-		groups, _, _ := dispatcher.Groups(ctx, routeFilter, alertFilter)
+		groups, _, _ := dispatcher.Groups(routeFilter, alertFilter)
 		if len(groups) != numGroups {
 			b.Fatalf("unexpected group count: %d (expected %d)", len(groups), numGroups)
 		}
@@ -304,7 +302,7 @@ func benchmarkIngestionUnderGroupsLoad(b *testing.B, numGroupsCallers int, group
 			for {
 				select {
 				case <-ticker.C:
-					dispatcher.Groups(ctx,
+					dispatcher.Groups(
 						func(*Route) bool { return true },
 						func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true })
 				case <-stopCh:
@@ -389,7 +387,7 @@ func benchmarkGroupsRouteLabels(b *testing.B, labels model.LabelSet) {
 
 	routeFilter := func(*Route) bool { return true }
 	alertFilter := func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true }
-	groups, _, _ := d.Groups(ctx, routeFilter, alertFilter)
+	groups, _, _ := d.Groups(routeFilter, alertFilter)
 	require.Len(b, groups, numGroups)
 
 	var resendDur, afterResendDur, warmDur time.Duration
@@ -408,12 +406,12 @@ func benchmarkGroupsRouteLabels(b *testing.B, labels model.LabelSet) {
 		processed += uint64(len(resent))
 		waitProcessed(b, d, processed)
 		t1 := time.Now()
-		groups, _, _ = d.Groups(ctx, routeFilter, alertFilter)
+		groups, _, _ = d.Groups(routeFilter, alertFilter)
 		t2 := time.Now()
 		if len(groups) != numGroups {
 			b.Fatalf("unexpected group count: %d (expected %d)", len(groups), numGroups)
 		}
-		d.Groups(ctx, routeFilter, alertFilter)
+		d.Groups(routeFilter, alertFilter)
 		t3 := time.Now()
 
 		resendDur += t1.Sub(t0)

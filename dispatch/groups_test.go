@@ -142,7 +142,7 @@ func TestGroupsTimeIntervalEvaluation(t *testing.T) {
 				for range 2 {
 					calls = 0
 					queryTime = time.Now()
-					groups, _, err := d.Groups(t.Context(), func(*Route) bool { return !tc.rejectRoute }, func(_ *alert.Alert, now time.Time) (alert.AlertStatus, bool) {
+					groups, _, err := d.Groups(func(*Route) bool { return !tc.rejectRoute }, func(_ *alert.Alert, now time.Time) (alert.AlertStatus, bool) {
 						require.Equal(t, queryTime, now)
 						return alert.AlertStatus{}, !tc.rejectAlerts
 					})
