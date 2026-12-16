@@ -132,7 +132,7 @@ func TestGroupsTimeIntervalEvaluation(t *testing.T) {
 				}
 				d := NewDispatcher(alerts, route, nil, muter, nil, testMaintenanceInterval, nil, logger, recorder, nil, nil)
 				// Populate groups without running the notification pipeline.
-				go d.Run(time.Now().Add(time.Hour))
+				d.Run(time.Now().Add(time.Hour))
 				d.WaitForLoading()
 				defer d.Stop()
 				if tc.zeroCount {

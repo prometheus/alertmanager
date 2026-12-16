@@ -44,7 +44,7 @@ func TestDispatcherStopBeforeStart(t *testing.T) {
 		timeout := func(d time.Duration) time.Duration { return d }
 		route := NewRoute(&config.Route{Receiver: "team"}, nil)
 		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-		go dispatcher.Run(time.Now().Add(time.Hour))
+		dispatcher.Run(time.Now().Add(time.Hour))
 		dispatcher.WaitForLoading()
 		synctest.Wait()
 

@@ -338,7 +338,7 @@ time_intervals:
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, timeinterval.NewIntervener(timeIntervals), timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	defer dispatcher.Stop()
 
 	// The synctest clock starts on Saturday 2000-01-01 00:00 UTC. Time
@@ -490,7 +490,7 @@ route:
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	defer dispatcher.Stop()
 
 	// Create alerts. the dispatcher will automatically create the groups.
@@ -635,7 +635,7 @@ route:
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
 	require.Len(t, dispatcher.slots, 2)
 	require.Same(t, route.Routes[0].slot, route.Routes[1].slot)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	defer dispatcher.Stop()
 
 	a := newAlert(model.LabelSet{"alertname": "HighErrorRate", "service": "api"})
@@ -832,7 +832,7 @@ route:
 	lim := limits{groups: 6}
 	m := NewDispatcherMetrics(true, reg, nil)
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, lim, logger, eventrecorder.NopRecorder(), m, nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	defer dispatcher.Stop()
 
 	// Create alerts. the dispatcher will automatically create the groups.
@@ -944,7 +944,7 @@ route:
 		timeout := func(d time.Duration) time.Duration { return 0 }
 		recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-		go dispatcher.Run(time.Now())
+		dispatcher.Run(time.Now())
 		defer dispatcher.Stop()
 
 		// Two groups of two alerts; "Rejected" is dropped by the filter.
@@ -1022,7 +1022,7 @@ func TestDispatcherRace(t *testing.T) {
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	route := &Route{}
 	dispatcher := NewDispatcher(alerts, route, nil, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	dispatcher.Stop()
 }
 
@@ -1054,7 +1054,7 @@ func testDispatcherRaceOnFirstAlertNotDeliveredWhenGroupWaitIsZero(t *testing.T)
 	timeout := func(d time.Duration) time.Duration { return d }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Run(time.Now())
 	defer dispatcher.Stop()
 
 	// Push all alerts.
@@ -1495,7 +1495,7 @@ func TestDispatchOnStartup(t *testing.T) {
 	startDelay := 2 * time.Second
 	startTime := time.Now().Add(startDelay)
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(startTime)
+	dispatcher.Run(startTime)
 	defer dispatcher.Stop()
 
 	// Create 2 similar alerts with start times in the past
@@ -2095,7 +2095,7 @@ route:
 		timeout := func(time.Duration) time.Duration { return 0 }
 		recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-		go dispatcher.Run(time.Now())
+		dispatcher.Run(time.Now())
 		defer dispatcher.Stop()
 		<-dispatcher.LoadingDone()
 

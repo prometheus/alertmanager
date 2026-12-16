@@ -211,13 +211,12 @@ func NewDispatcher(
 	return disp
 }
 
-// Run starts dispatching alerts incoming via the updates channel.
+// Run routes the current alerts and returns, leaving later ones to background
+// goroutines. It must not be called concurrently with Stop.
 func (d *Dispatcher) Run(dispatchStartTime time.Time) {
 	if !d.state.CompareAndSwap(DispatcherStateUnknown, DispatcherStateWaitingToStart) {
 		return
 	}
-	d.finished.Add(1)
-	defer d.finished.Done()
 
 	d.logger.Debug("preparing to start", "startTime", dispatchStartTime)
 	d.startTimer = time.NewTimer(time.Until(dispatchStartTime))
@@ -235,12 +234,6 @@ func (d *Dispatcher) Run(dispatchStartTime time.Time) {
 }
 
 func (d *Dispatcher) run(its []provider.AlertIterator) {
-	defer func() {
-		for _, it := range its {
-			it.Close()
-		}
-	}()
-
 	// Start maintenance goroutine
 	d.finished.Go(func() {
 		ticker := time.NewTicker(d.maintenanceInterval)
@@ -282,6 +275,7 @@ func (d *Dispatcher) run(its []provider.AlertIterator) {
 	// an alert on the same shard, so they are routed in order.
 	for workerID, it := range its {
 		d.finished.Go(func() {
+			defer it.Close()
 			d.logger.Debug("starting alert ingestion worker", "workerID", workerID)
 
 			alertCh := it.Next()
@@ -315,7 +309,6 @@ func (d *Dispatcher) run(its []provider.AlertIterator) {
 			}
 		})
 	}
-	<-d.ctx.Done()
 }
 
 func (d *Dispatcher) routeAlert(ctx context.Context, alrt *alert.Alert) {
