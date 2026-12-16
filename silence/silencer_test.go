@@ -15,6 +15,7 @@ package silence
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -267,4 +268,62 @@ func TestSilencerPostDeleteEvictsCache(t *testing.T) {
 		entry = s.cache.get(fp)
 		require.Positive(t, entry.count(), "unrelated PostGC should not evict other entries")
 	})
+}
+
+// TestSilencerMergeReactivatesExpiredSilence checks that a cached empty Mutes
+// result does not hide a silence that a merge brings back from expired to
+// active, with a later or an equal UpdatedAt.
+func TestSilencerMergeReactivatesExpiredSilence(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delta time.Duration
+	}{
+		{name: "later UpdatedAt", delta: time.Second},
+		{name: "equal UpdatedAt", delta: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ss, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+				require.NoError(t, err)
+				s := NewSilencer(ss, promslog.NewNopLogger(), eventrecorder.NopRecorder())
+				lset := labelset.FromModel(model.LabelSet{"foo": "bar"})
+
+				now := ss.nowUTC()
+				active := &pb.Silence{
+					MatcherSets: []*pb.MatcherSet{{
+						Matchers: []*pb.Matcher{{Name: "foo", Pattern: "bar"}},
+					}},
+					StartsAt: timestamppb.New(now.Add(-time.Minute)),
+					EndsAt:   timestamppb.New(now.Add(time.Hour)),
+				}
+				require.NoError(t, ss.Set(t.Context(), active))
+				require.True(t, s.Mutes(t.Context(), lset))
+
+				time.Sleep(time.Second)
+				require.NoError(t, ss.Expire(t.Context(), active.Id))
+				require.False(t, s.Mutes(t.Context(), lset))
+				require.Equal(t, 0, s.cache.get(lset.Fingerprint()).count())
+
+				expired, err := ss.QueryOne(t.Context(), QIDs(active.Id))
+				require.NoError(t, err)
+
+				// A peer that did not see the expiry edits the active version.
+				peer := cloneSilence(active)
+				peer.UpdatedAt = timestamppb.New(expired.UpdatedAt.AsTime().Add(tc.delta))
+				peer.Comment = "edited"
+				for i := 0; !newerSilence(peer, expired); i++ {
+					peer.Comment = "edited " + strconv.Itoa(i)
+				}
+				b, err := marshalMeshSilence(&pb.MeshSilence{
+					Silence:   peer,
+					ExpiresAt: timestamppb.New(peer.EndsAt.AsTime().Add(time.Hour)),
+				})
+				require.NoError(t, err)
+				require.NoError(t, ss.Merge(b))
+
+				require.True(t, s.Mutes(t.Context(), lset), "merged active silence must mute the alert")
+				require.Len(t, ss.vi, 1, "version index must not hold duplicate entries")
+			})
+		})
+	}
 }
