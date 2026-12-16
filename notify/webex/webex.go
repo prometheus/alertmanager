@@ -91,9 +91,14 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		logger.Debug("message truncated due to exceeding maximum allowed length by webex", "truncated_message", message)
 	}
 
+	roomID := tmpl(n.conf.RoomID)
+	if err != nil {
+		return notify.Unrecoverable(err, notify.DefaultReason)
+	}
+
 	w := webhook{
 		Markdown: message,
-		RoomID:   tmpl(n.conf.RoomID),
+		RoomID:   roomID,
 	}
 
 	var payload bytes.Buffer
