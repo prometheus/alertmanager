@@ -496,8 +496,30 @@ func (n *Email) getAuthToken(ctx context.Context) (string, error) {
 }
 
 // oauth2TokenTimeout bounds how long a notification waits for the token
-// endpoint, including the time spent queued behind another request.
-const oauth2TokenTimeout = 30 * time.Second
+// endpoint, including the time spent queued behind another request. It also
+// bounds the token request itself, see oauth2DialContext. It is a variable so
+// that tests can shorten it.
+var oauth2TokenTimeout = 30 * time.Second
+
+// oauth2DialContext dials a fresh connection that expires oauth2TokenTimeout
+// after it was opened. The token source of the OAuth2 round tripper runs on a
+// background context with an HTTP client that has no timeout, so a token
+// endpoint that accepts the connection and then goes quiet would otherwise
+// keep the request, and the semaphore slot held for it, forever. It is used
+// together with WithKeepAlivesDisabled so every token request gets its own
+// connection and with it its own deadline.
+func oauth2DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(oauth2TokenTimeout)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
 
 // fetchOAuth2Token gets an access token from the cache or the token endpoint.
 // The token source of the OAuth2 round tripper runs on its own context, so
@@ -542,7 +564,10 @@ func (n *Email) requestOAuth2Token(ctx context.Context) (string, error) {
 			secret = commoncfg.NewFileSecret(n.conf.OAuth2.ClientSecretFile)
 		}
 		n.oauth2Capture = &tokenCapture{}
-		n.oauth2RT = commoncfg.NewOAuth2RoundTripper(secret, n.conf.OAuth2, n.oauth2Capture)
+		n.oauth2RT = commoncfg.NewOAuth2RoundTripper(secret, n.conf.OAuth2, n.oauth2Capture,
+			commoncfg.WithKeepAlivesDisabled(),
+			commoncfg.WithDialContextFunc(oauth2DialContext),
+		)
 	}
 
 	// The request is never sent. The round tripper adds the (cached or

@@ -501,3 +501,44 @@ func TestEmailAuthXOAuth2StalledTokenEndpoint(t *testing.T) {
 		t.Fatal("getAuthToken did not return after its context was canceled")
 	}
 }
+
+func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
+	old := oauth2TokenTimeout
+	oauth2TokenTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { oauth2TokenTimeout = old })
+
+	var requests atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			// Accept the request and never answer it.
+			<-release
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"fresh-token","token_type":"Bearer","expires_in":3600}`))
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	e := newTestEmail(&EmailConfig{
+		AuthUsername: "u",
+		OAuth2: &commoncfg.OAuth2{
+			ClientID:     "c",
+			ClientSecret: "s",
+			TokenURL:     srv.URL,
+		},
+	})
+
+	_, err := e.getAuthToken(context.Background())
+	require.Error(t, err)
+
+	// The stalled token request has to end on its own so that the slot is
+	// released and a later notification can fetch a token.
+	require.Eventually(t, func() bool {
+		token, err := e.getAuthToken(context.Background())
+		return err == nil && token == "fresh-token"
+	}, 5*time.Second, 50*time.Millisecond)
+}
