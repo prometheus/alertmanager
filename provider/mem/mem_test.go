@@ -626,3 +626,329 @@ func TestSlurpAndSubscribeShards(t *testing.T) {
 		})
 	}
 }
+
+type barrierCallback struct {
+	firstEntered chan struct{}
+	releaseFirst chan struct{}
+	once         sync.Once
+}
+
+func (b *barrierCallback) PreStore(_ *alert.Alert, _ bool) error {
+	b.once.Do(func() {
+		close(b.firstEntered)
+		<-b.releaseFirst
+	})
+	return nil
+}
+
+func (b *barrierCallback) PostStore(_ *alert.Alert, _ bool) {}
+func (b *barrierCallback) PostDelete(_ *alert.Alert)        {}
+func (b *barrierCallback) PostGC(_ model.Fingerprints)      {}
+
+func TestIngestQueueCoalescesConcurrentPuts(t *testing.T) {
+	t.Parallel()
+
+	reg := prometheus.NewRegistry()
+	cb := &barrierCallback{
+		firstEntered: make(chan struct{}),
+		releaseFirst: make(chan struct{}),
+	}
+	alerts, err := NewAlerts(
+		t.Context(),
+		time.Hour,
+		0,
+		cb,
+		promslog.NewNopLogger(),
+		eventrecorder.NopRecorder(),
+		reg,
+		nil,
+		WithIngestQueueCapacity(64),
+		WithMaxIngestBatchSize(64),
+	)
+	require.NoError(t, err)
+	t.Cleanup(alerts.Close)
+
+	now := time.Now()
+	makeAlert := func(i int) *alert.Alert {
+		return alert.New(model.Alert{
+			Labels:   model.LabelSet{"alertname": "IngestCoalesce", "id": model.LabelValue(strconv.Itoa(i))},
+			StartsAt: now,
+			EndsAt:   now.Add(time.Hour),
+		}, now, false)
+	}
+
+	// Hold the first direct Put inside PreStore so subsequent concurrent Puts
+	// accumulate in the ingest queue and coalesce into a single batch.
+	firstErr := make(chan error, 1)
+	go func() {
+		firstErr <- alerts.Put(context.Background(), makeAlert(0))
+	}()
+	<-cb.firstEntered
+
+	const queuedCallers = 10
+	errs := make(chan error, queuedCallers)
+	for i := 1; i <= queuedCallers; i++ {
+		go func(id int) {
+			errs <- alerts.Put(context.Background(), makeAlert(id))
+		}(i)
+	}
+
+	require.Eventually(t, func() bool {
+		alerts.queueMu.Lock()
+		n := len(alerts.pending)
+		alerts.queueMu.Unlock()
+		return n == queuedCallers
+	}, 2*time.Second, time.Millisecond)
+
+	close(cb.releaseFirst)
+	require.NoError(t, <-firstErr)
+	for range queuedCallers {
+		require.NoError(t, <-errs)
+	}
+
+	require.Equal(t, queuedCallers+1, alerts.alerts.Len())
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	var batchCount uint64
+	var batchSum float64
+	for _, mf := range mfs {
+		if mf.GetName() == "alertmanager_alerts_ingest_batch_size" {
+			h := mf.GetMetric()[0].GetHistogram()
+			batchCount = h.GetSampleCount()
+			batchSum = h.GetSampleSum()
+		}
+	}
+	// First direct alert (size 1) + 1 coalesced batch (size 10) = 2 batches, 11 alerts.
+	require.Equal(t, uint64(2), batchCount)
+	require.Equal(t, float64(queuedCallers+1), batchSum)
+}
+
+func TestIngestQueueCancellationAndClose(t *testing.T) {
+	t.Parallel()
+
+	t.Run("context canceled while waiting for queue capacity", func(t *testing.T) {
+		t.Parallel()
+		cb := &barrierCallback{
+			firstEntered: make(chan struct{}),
+			releaseFirst: make(chan struct{}),
+		}
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			nil,
+			nil,
+			WithIngestQueueCapacity(1),
+			WithMaxIngestBatchSize(16),
+		)
+		require.NoError(t, err)
+		t.Cleanup(alerts.Close)
+
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "Cancel", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		done1 := make(chan error, 1)
+		go func() {
+			done1 <- alerts.Put(context.Background(), mkAlert(1))
+		}()
+		<-cb.firstEntered
+
+		// Fill the 1-slot ingest queue.
+		done2 := make(chan error, 1)
+		go func() {
+			done2 <- alerts.Put(context.Background(), mkAlert(2))
+		}()
+		require.Eventually(t, func() bool {
+			alerts.queueMu.Lock()
+			n := len(alerts.pending)
+			alerts.queueMu.Unlock()
+			return n == 1
+		}, 2*time.Second, time.Millisecond)
+
+		// Caller 3 blocks waiting for queue space and respects context cancellation.
+		ctx3, cancel3 := context.WithCancel(context.Background())
+		done3 := make(chan error, 1)
+		go func() {
+			done3 <- alerts.Put(ctx3, mkAlert(3))
+		}()
+		cancel3()
+		require.ErrorIs(t, <-done3, context.Canceled)
+
+		close(cb.releaseFirst)
+		require.NoError(t, <-done1)
+		require.NoError(t, <-done2)
+		require.Equal(t, 2, alerts.alerts.Len())
+	})
+
+	t.Run("close unblocks queued callers and rejects further puts", func(t *testing.T) {
+		t.Parallel()
+		cb := &barrierCallback{
+			firstEntered: make(chan struct{}),
+			releaseFirst: make(chan struct{}),
+		}
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			nil,
+			nil,
+			WithIngestQueueCapacity(4),
+			WithMaxIngestBatchSize(16),
+		)
+		require.NoError(t, err)
+
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "Close", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		done1 := make(chan error, 1)
+		go func() {
+			done1 <- alerts.Put(context.Background(), mkAlert(1))
+		}()
+		<-cb.firstEntered
+
+		done2 := make(chan error, 1)
+		go func() {
+			done2 <- alerts.Put(context.Background(), mkAlert(2))
+		}()
+		require.Eventually(t, func() bool {
+			alerts.queueMu.Lock()
+			n := len(alerts.pending)
+			alerts.queueMu.Unlock()
+			return n == 1
+		}, 2*time.Second, time.Millisecond)
+
+		close(cb.releaseFirst)
+		closeDone := make(chan struct{})
+		go func() {
+			alerts.Close()
+			close(closeDone)
+		}()
+
+		err2 := <-done2
+		require.True(t, err2 == nil || errors.Is(err2, ErrClosed), "unexpected error: %v", err2)
+		require.NoError(t, <-done1)
+		<-closeDone
+		require.ErrorIs(t, alerts.Put(context.Background(), mkAlert(3)), ErrClosed)
+	})
+}
+
+func TestGetDoesNotBlockOnStalledSubscriber(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newTestAlerts()
+		alerts, err := NewAlerts(t.Context(), time.Hour, 0, noopCallback{}, promslog.NewNopLogger(), eventrecorder.NopRecorder(), nil, nil)
+		require.NoError(t, err)
+
+		it := alerts.Subscribe("stalled")
+		batch := make([]*alert.Alert, alertChannelLength+1)
+		for i := range batch {
+			batch[i] = alert.New(model.Alert{
+				Labels:   model.LabelSet{"iteration": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: f.t0,
+				EndsAt:   f.t1,
+			}, f.t0, false)
+		}
+
+		putDone := make(chan error, 1)
+		go func() {
+			putDone <- alerts.Put(context.Background(), batch...)
+		}()
+
+		synctest.Wait()
+
+		// Even while Put is blocked on subscriber channel delivery, reads must succeed immediately.
+		got, err := alerts.Get(batch[0].Fingerprint())
+		require.NoError(t, err)
+		require.Equal(t, batch[0].Fingerprint(), got.Fingerprint())
+
+		it.Close()
+		require.NoError(t, <-putDone)
+	})
+}
+
+func TestIngestQueueMaxBatchWaitCoalescesTwoSignals(t *testing.T) {
+	t.Parallel()
+
+	reg := prometheus.NewRegistry()
+	cb := &barrierCallback{
+		firstEntered: make(chan struct{}),
+		releaseFirst: make(chan struct{}),
+	}
+	alerts, err := NewAlerts(
+		t.Context(),
+		time.Hour,
+		0,
+		cb,
+		promslog.NewNopLogger(),
+		eventrecorder.NopRecorder(),
+		reg,
+		nil,
+		WithIngestQueueCapacity(32),
+		WithMaxIngestBatchSize(16),
+		WithMaxIngestBatchWait(10*time.Millisecond),
+	)
+	require.NoError(t, err)
+	t.Cleanup(alerts.Close)
+
+	now := time.Now()
+	mkAlert := func(i int) *alert.Alert {
+		return alert.New(model.Alert{
+			Labels:   model.LabelSet{"alertname": "WaitCoalesce", "id": model.LabelValue(strconv.Itoa(i))},
+			StartsAt: now,
+			EndsAt:   now.Add(time.Hour),
+		}, now, false)
+	}
+
+	done1 := make(chan error, 1)
+	go func() {
+		done1 <- alerts.Put(context.Background(), mkAlert(0))
+	}()
+	<-cb.firstEntered
+
+	// Queue the first item, release putDirect so ingestLoop pops it and starts
+	// waiting up to maxIngestBatchWait for a second batch signal.
+	done2 := make(chan error, 1)
+	go func() {
+		done2 <- alerts.Put(context.Background(), mkAlert(1))
+	}()
+	require.Eventually(t, func() bool {
+		alerts.queueMu.Lock()
+		n := len(alerts.pending)
+		alerts.queueMu.Unlock()
+		return n == 1
+	}, 2*time.Second, time.Millisecond)
+
+	close(cb.releaseFirst)
+	require.NoError(t, <-done1)
+	require.NoError(t, alerts.Put(context.Background(), mkAlert(2)))
+	require.NoError(t, <-done2)
+	require.Equal(t, 3, alerts.alerts.Len())
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	var waitCount uint64
+	for _, mf := range mfs {
+		if mf.GetName() == "alertmanager_alerts_ingest_queue_wait_duration_seconds" {
+			waitCount = mf.GetMetric()[0].GetHistogram().GetSampleCount()
+		}
+	}
+	require.GreaterOrEqual(t, waitCount, uint64(1))
+}
