@@ -403,6 +403,77 @@ func TestWebhookOutput_CloseFlushesQueue(t *testing.T) {
 	require.Equal(t, int64(5), count.Load())
 }
 
+func TestWebhookOutput_CloseCancelsStuckRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		batch bool
+	}{
+		{name: "single events"},
+		{name: "batches of two", batch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			arrived := make(chan struct{}, 10)
+			release := make(chan struct{})
+			// The webhook accepts requests but never answers them.
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				arrived <- struct{}{}
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+
+			cfg := WebhookOutputConfig{
+				Name:       "stuck",
+				URL:        mustParseURL(t, srv.URL),
+				Workers:    1,
+				MaxRetries: 3,
+				Timeout:    model.Duration(time.Minute),
+			}
+			if tc.batch {
+				cfg.Batch = true
+				cfg.BatchMaxEvents = 2
+				cfg.BatchFlushInterval = model.Duration(time.Minute)
+			}
+			drops := testWebhookDrops()
+			wo, err := NewWebhookOutput(cfg, drops, slog.Default())
+			require.NoError(t, err)
+			wo.closeTimeout = 100 * time.Millisecond
+
+			const events = 7
+			for range events {
+				_, err := wo.SendEvent(sampleEvent())
+				require.NoError(t, err)
+			}
+			select {
+			case <-arrived:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first request did not reach the webhook")
+			}
+
+			closed := make(chan error, 1)
+			go func() { closed <- wo.Close() }()
+
+			// Once the drain period is over, Close cancels the request in
+			// flight and drops the remaining events instead of sending
+			// each of them with the full client timeout. Every event is
+			// counted, also when events are batched.
+			select {
+			case err := <-closed:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Close did not return after the drain period")
+			}
+			require.Empty(t, arrived, "no request may be sent after the drain period")
+			require.Equal(t, float64(events), counterValue(t, drops.WithLabelValues("webhook:stuck")))
+		})
+	}
+}
+
 // --- config tests.
 
 func TestWebhookOutputConfig_UnmarshalYAML(t *testing.T) {
