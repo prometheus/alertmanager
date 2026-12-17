@@ -184,6 +184,49 @@ func TestAlertsPut(t *testing.T) {
 	}
 }
 
+// TestAlertsPutMerge checks which stored timestamps an update of an existing
+// alert keeps. Only an update whose range starts strictly inside the stored
+// range, or that is resolved before the stored EndsAt, takes timestamps from
+// the stored alert; every other overlap leaves the update as sent.
+func TestAlertsPutMerge(t *testing.T) {
+	now := time.Now()
+	s0, e0 := now.Add(-time.Hour), now.Add(time.Hour)
+	labels := model.LabelSet{"alertname": "test"}
+
+	for _, tc := range []struct {
+		name             string
+		startsAt, endsAt time.Time // of the update
+		wantStartsAt     time.Time
+		wantEndsAt       time.Time
+	}{
+		{"identical", s0, e0, s0, e0},
+		{"later EndsAt", s0, e0.Add(time.Hour), s0, e0.Add(time.Hour)},
+		{"covering", s0.Add(-time.Hour), e0.Add(time.Hour), s0.Add(-time.Hour), e0.Add(time.Hour)},
+		{"starts inside", s0.Add(30 * time.Minute), e0.Add(time.Hour), s0, e0.Add(time.Hour)},
+		{"resolved", s0, now.Add(-time.Minute), s0, now.Add(-time.Minute)},
+		{"after", e0.Add(time.Hour), e0.Add(2 * time.Hour), e0.Add(time.Hour), e0.Add(2 * time.Hour)},
+		{"before", s0.Add(-2 * time.Hour), s0.Add(-time.Hour), s0.Add(-2 * time.Hour), s0.Add(-time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alerts, err := NewAlerts(t.Context(), 30*time.Minute, 0, noopCallback{}, promslog.NewNopLogger(), eventrecorder.NopRecorder(), prometheus.NewRegistry(), nil)
+			require.NoError(t, err)
+			t.Cleanup(alerts.Close)
+
+			stored := alert.New(model.Alert{Labels: labels, StartsAt: s0, EndsAt: e0}, now.Add(-time.Minute), false)
+			require.NoError(t, alerts.Put(t.Context(), stored))
+			update := alert.New(model.Alert{Labels: labels, StartsAt: tc.startsAt, EndsAt: tc.endsAt}, now, false)
+			require.NoError(t, alerts.Put(t.Context(), update))
+
+			got, err := alerts.Get(update.Fingerprint())
+			require.NoError(t, err)
+			require.Same(t, update, got, "the update must be stored in place")
+			require.True(t, got.StartsAt.Equal(tc.wantStartsAt), "StartsAt: got %v, want %v", got.StartsAt, tc.wantStartsAt)
+			require.True(t, got.EndsAt.Equal(tc.wantEndsAt), "EndsAt: got %v, want %v", got.EndsAt, tc.wantEndsAt)
+			require.True(t, got.UpdatedAt.Equal(now), "UpdatedAt: got %v, want %v", got.UpdatedAt, now)
+		})
+	}
+}
+
 func TestAlertsSubscribe(t *testing.T) {
 	ctx := t.Context()
 	f := newTestAlerts()

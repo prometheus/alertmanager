@@ -26,7 +26,7 @@ import (
 func alertDetailsByHash(alerts []*alert.Alert) map[uint64]*alert.Alert {
 	result := make(map[uint64]*alert.Alert, len(alerts))
 	for _, alrt := range alerts {
-		result[hashAlert(alrt)] = alrt
+		result[alrt.NotificationHash()] = alrt
 	}
 	return result
 }

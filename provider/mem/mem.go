@@ -315,6 +315,7 @@ func (a *Alerts) Put(ctx context.Context, alerts ...*alert.Alert) error {
 	ctx, span := tracer.StartAlertsPut(ctx, len(alerts))
 	defer span.End()
 
+	now := time.Now()
 	for _, alrt := range alerts {
 		fp := alrt.Fingerprint()
 
@@ -326,9 +327,8 @@ func (a *Alerts) Put(ctx context.Context, alerts ...*alert.Alert) error {
 			existing = true
 
 			// Merge alerts if there is an overlap in activity range.
-			if (alrt.EndsAt.After(old.StartsAt) && alrt.EndsAt.Before(old.EndsAt)) ||
-				(alrt.StartsAt.After(old.StartsAt) && alrt.StartsAt.Before(old.EndsAt)) {
-				alrt = old.Merge(alrt)
+			if alrt.EndsAt.After(old.StartsAt) && old.EndsAt.After(alrt.StartsAt) {
+				alrt.MergeFrom(old, now)
 			}
 		}
 
