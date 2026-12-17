@@ -46,7 +46,13 @@ local row = panel.row;
       + panel.timeSeries.fieldConfig.defaults.custom.withShowPoints('never')
       + panel.timeSeries.options.legend.withShowLegend(false)
       + panel.timeSeries.options.tooltip.withMode('multi')
-      + panel.timeSeries.queryOptions.withDatasource('prometheus', '$datasource'),
+      + panel.timeSeries.queryOptions.withDatasource('prometheus', '$datasource')
+      + panel.timeSeries.queryOptions.withInterval('$interval'),
+
+    local intervalVariable =
+      variable.interval.new('interval', $._config.intervalOptions)
+      + variable.interval.withAutoOption($._config.intervalAutoCount, $._config.minimumTimeInterval)
+      + variable.interval.generalOptions.withLabel('interval'),
 
     'alertmanager-overview.json':
       local alerts =
@@ -153,7 +159,7 @@ local row = panel.row;
       + dashboard.withVariables(
         [datasource]
         + alertmanagerClusterSelectorVariables
-        + [integrationVariable]
+        + [integrationVariable, intervalVariable]
         )
       + dashboard.withPanels(
           grafana.util.grid.makeGrid([

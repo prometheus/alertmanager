@@ -2169,3 +2169,61 @@ func TestRoutingAllocations(t *testing.T) {
 		d.routeAlert(ctx, a)
 	}))
 }
+
+func TestAlertGroupInfo(t *testing.T) {
+	route := NewRoute(&config.Route{
+		Receiver: "team-X",
+		GroupBy:  []model.LabelName{"alertname", "cluster"},
+		Match:    map[string]string{"env": "production"},
+	}, nil)
+	lset := labelset.FromModel(model.LabelSet{
+		"alertname": "TestAlert",
+		"cluster":   "prod-us-east-1",
+	})
+	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
+	t.Cleanup(func() { ag.next.Stop() })
+
+	// Snapshot is built lazily on first access.
+	require.Nil(t, ag.groupInfo.Load())
+
+	fromCtx, ok := notify.GroupInfo(ag.ctx)
+	require.True(t, ok)
+	require.NotNil(t, ag.groupInfo.Load())
+	require.Equal(t, fromCtx, ag.alertGroupInfo())
+}
+
+func BenchmarkAlertGroupInfo(b *testing.B) {
+	route := NewRoute(&config.Route{
+		Receiver: "team-X",
+		GroupBy:  []model.LabelName{"alertname", "cluster", "service"},
+		Match:    map[string]string{"env": "production"},
+	}, nil)
+	s := newSlot(route)
+	lset := labelset.FromModel(model.LabelSet{
+		"alertname": "TestAlert",
+		"cluster":   "prod-us-east-1",
+		"service":   "alertmanager",
+	})
+	logger := promslog.NewNopLogger()
+	recorder := eventrecorder.NopRecorder()
+
+	b.Run("newAggrGroup", func(b *testing.B) {
+		ctx := context.Background()
+		b.ReportAllocs()
+		for b.Loop() {
+			ag := newAggrGroup(ctx, lset, s, nil, recorder, logger, nil)
+			ag.next.Stop()
+		}
+	})
+
+	b.Run("alertGroupInfo", func(b *testing.B) {
+		ag := newAggrGroup(context.Background(), lset, s, nil, recorder, logger, nil)
+		b.Cleanup(func() { ag.next.Stop() })
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_ = ag.alertGroupInfo()
+		}
+	})
+}

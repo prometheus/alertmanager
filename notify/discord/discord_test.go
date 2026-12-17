@@ -101,6 +101,13 @@ func TestDiscordTemplating(t *testing.T) {
 			},
 			errMsg: "template: :1: unclosed action",
 		},
+		{
+			title: "color with templating errors",
+			cfg: &DiscordConfig{
+				Color: "{{ ",
+			},
+			errMsg: "template: :1: unclosed action",
+		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			tc.cfg.WebhookURL = &amcommoncfg.SecretURL{URL: u}
@@ -275,4 +282,72 @@ func TestDiscord_Notify(t *testing.T) {
 	require.False(t, verdict.ShouldRetry())
 
 	require.JSONEq(t, `{"content":"Test Content","embeds":[{"title":"Test Title","description":"Test Message","color":10038562}],"username":"Test Username","avatar_url":"http://example.com/avatar.png"}`, resp)
+}
+
+func TestDiscordColor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		title    string
+		color    string
+		resolved bool
+		expected int
+	}{
+		{
+			title:    "default template",
+			color:    defaultDiscordConfig.Color,
+			resolved: true,
+			expected: colorGreen,
+		},
+		{
+			title:    "name from labels",
+			color:    `{{ if eq .CommonLabels.severity "warning" }}yellow{{ end }}`,
+			expected: 0xF1C40F,
+		},
+		{
+			title:    "hex with surrounding whitespace",
+			color:    " #e74c3c\n",
+			expected: 0xE74C3C,
+		},
+		{
+			title:    "name ignores case",
+			color:    "Yellow",
+			expected: 0xF1C40F,
+		},
+		{
+			title:    "invalid falls back to status color",
+			color:    "#FFF",
+			resolved: true,
+			expected: colorGreen,
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			t.Parallel()
+			var payload webhook
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+			}))
+			t.Cleanup(srv.Close)
+			u, err := url.Parse(srv.URL)
+			require.NoError(t, err)
+
+			notifier, err := New(&DiscordConfig{
+				WebhookURL: &amcommoncfg.SecretURL{URL: u},
+				HTTPConfig: &commoncfg.HTTPClientConfig{},
+				Color:      tc.color,
+			}, test.CreateTmpl(t), promslog.NewNopLogger())
+			require.NoError(t, err)
+
+			endsAt := time.Now().Add(time.Hour)
+			if tc.resolved {
+				endsAt = time.Now().Add(-time.Minute)
+			}
+			verdict := notifier.Notify(notify.WithGroupKey(context.Background(), "1"), alert.New(model.Alert{
+				Labels:   model.LabelSet{"severity": "warning"},
+				StartsAt: time.Now().Add(-time.Hour),
+				EndsAt:   endsAt,
+			}, time.Time{}, false))
+			require.NoError(t, verdict.Err())
+			require.Equal(t, tc.expected, payload.Embeds[0].Color)
+		})
+	}
 }
