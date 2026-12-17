@@ -92,6 +92,15 @@ func TestWebexTemplating(t *testing.T) {
 			errMsg:    "template: :1: unclosed action",
 		},
 		{
+			name: "with room_id templating errors, it fails.",
+			cfg: &WebexConfig{
+				Message: "hello",
+				RoomID:  `{{ template "no.such.template" . }}`,
+			},
+			commonCfg: &commoncfg.HTTPClientConfig{},
+			errMsg:    `template "no.such.template" not defined`,
+		},
+		{
 			name: "with a valid roomID set, the roomID is used accordingly.",
 			cfg: &WebexConfig{
 				RoomID: "my-room-id",
@@ -115,7 +124,9 @@ func TestWebexTemplating(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out []byte
 			var header http.Header
+			var requests int
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
 				var err error
 				out, err = io.ReadAll(r.Body)
 				header = r.Header.Clone()
@@ -159,6 +170,7 @@ func TestWebexTemplating(t *testing.T) {
 			} else {
 				require.Error(t, verdict.Err())
 				require.Contains(t, verdict.Err().Error(), tt.errMsg)
+				require.Zero(t, requests)
 			}
 
 			require.Equal(t, tt.retry, verdict.ShouldRetry())
