@@ -572,3 +572,120 @@ func TestSlackPostUpdatesToThread(t *testing.T) {
 		require.Equal(t, "4.000", reqs[1].body["thread_ts"])
 	})
 }
+
+func TestSlackTemplateError(t *testing.T) {
+	t.Parallel()
+
+	u, err := url.Parse("https://slack.com/api/chat.postMessage")
+	require.NoError(t, err)
+
+	tests := []struct {
+		name          string
+		conf          SlackConfig
+		withStore     bool
+		useAPIURLFile bool
+	}{
+		{
+			name: "broken title template",
+			conf: SlackConfig{
+				Channel: "#test-channel",
+				Title:   "{{ .Status",
+				Text:    "Body",
+			},
+		},
+		{
+			name: "broken message_text template",
+			conf: SlackConfig{
+				Channel:     "#test-channel",
+				Title:       "Alert",
+				MessageText: "{{ .Status",
+			},
+		},
+		{
+			name: "broken channel template",
+			conf: SlackConfig{
+				Channel: "{{ .Status",
+				Title:   "Alert",
+				Text:    "Body",
+			},
+		},
+		{
+			name: "runtime template execution error",
+			conf: SlackConfig{
+				Channel: "#test-channel",
+				Title:   "Alert",
+				Text:    `{{ template "nonexistent" . }}`,
+			},
+		},
+		{
+			name: "broken attachment template fails before reading api_url_file",
+			conf: SlackConfig{
+				Channel: "#test-channel",
+				Title:   "{{ .Status",
+				Text:    "Body",
+			},
+			useAPIURLFile: true,
+		},
+		{
+			name: "broken text template on update_message",
+			conf: SlackConfig{
+				Channel:       "#test-channel",
+				Title:         "Alert",
+				Text:          "{{ .Status",
+				UpdateMessage: true,
+			},
+			withStore: true,
+		},
+		{
+			name: "broken message_text template on post_updates_to_thread",
+			conf: SlackConfig{
+				Channel:             "#test-channel",
+				Title:               "Alert",
+				MessageText:         "{{ .Status",
+				PostUpdatesToThread: true,
+			},
+			withStore: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			conf := tc.conf
+			if tc.useAPIURLFile {
+				conf.APIURLFile = t.TempDir() + "/missing-api-url"
+			} else {
+				conf.APIURL = &amcommoncfg.SecretURL{URL: u}
+			}
+			conf.HTTPConfig = &commoncfg.HTTPClientConfig{}
+
+			notifier, err := New(&conf, test.CreateTmpl(t), slog.New(slog.DiscardHandler))
+			require.NoError(t, err)
+
+			sent := false
+			notifier.postJSONFunc = func(ctx context.Context, client *http.Client, reqURL string, body io.Reader) (*http.Response, error) {
+				sent = true
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"ok": true}`)),
+				}, nil
+			}
+
+			ctx := notify.WithGroupKey(t.Context(), "test-group-key")
+			if tc.withStore {
+				store := nflog.NewStore(nil)
+				store.SetStr("threadTs", "111.222")
+				store.SetStr("channelId", "C123")
+				ctx = notify.WithNflogStore(ctx, store)
+			}
+
+			verdict := notifier.Notify(ctx)
+			require.False(t, sent)
+			require.False(t, verdict.ShouldRetry())
+			require.ErrorContains(t, verdict.Err(), "templating error")
+			require.Equal(t, notify.TemplateErrorReason, verdict.Reason())
+		})
+	}
+}
