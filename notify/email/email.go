@@ -54,6 +54,11 @@ type Email struct {
 	oauth2Sem     chan struct{}
 	oauth2RT      http.RoundTripper
 	oauth2Capture *tokenCapture
+	// oauth2Timeout is fixed at construction. oauth2Ctx is the context of the
+	// token request in flight, set while oauth2Sem is held.
+	oauth2Timeout time.Duration
+	oauth2CtxMu   sync.Mutex
+	oauth2Ctx     context.Context
 }
 
 // New returns a new Email notifier.
@@ -73,7 +78,7 @@ func New(c *EmailConfig, t *template.Template, l *slog.Logger) *Email {
 	if err != nil {
 		h = "localhost.localdomain"
 	}
-	return &Email{conf: c, tmpl: t, logger: l, hostname: h}
+	return &Email{conf: c, tmpl: t, logger: l, hostname: h, oauth2Timeout: defaultOAuth2TokenTimeout}
 }
 
 // auth resolves a string of authentication mechanisms.
@@ -495,28 +500,43 @@ func (n *Email) getAuthToken(ctx context.Context) (string, error) {
 	return n.fetchOAuth2Token(ctx)
 }
 
-// oauth2TokenTimeout bounds how long a notification waits for the token
+// defaultOAuth2TokenTimeout bounds how long a notification waits for the token
 // endpoint, including the time spent queued behind another request. It also
-// bounds the token request itself, see oauth2DialContext. It is a variable so
-// that tests can shorten it.
-var oauth2TokenTimeout = 30 * time.Second
+// bounds the token request itself, see oauth2DialContext. Each notifier keeps
+// its own copy so that tests can shorten it without touching shared state.
+const defaultOAuth2TokenTimeout = 30 * time.Second
 
-// oauth2DialContext dials a fresh connection that expires oauth2TokenTimeout
-// after it was opened. The token source of the OAuth2 round tripper runs on a
-// background context with an HTTP client that has no timeout, so a token
-// endpoint that accepts the connection and then goes quiet would otherwise
-// keep the request, and the semaphore slot held for it, forever. It is used
-// together with WithKeepAlivesDisabled so every token request gets its own
-// connection and with it its own deadline.
-func oauth2DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+// oauth2DialContext dials a fresh connection for the token request. The token
+// source of the OAuth2 round tripper runs on a background context with an HTTP
+// client that has no timeout, so a token endpoint that stalls would otherwise
+// keep the request, and the semaphore slot held for it, forever. The dial and
+// the connection are therefore bound by oauth2Timeout and are aborted when the
+// context of the token request in flight ends. It is used together with
+// WithKeepAlivesDisabled so every token request gets its own connection and
+// with it its own deadline.
+func (n *Email) oauth2DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	n.oauth2CtxMu.Lock()
+	reqCtx := n.oauth2Ctx
+	n.oauth2CtxMu.Unlock()
+	dialCtx, cancel := context.WithTimeout(ctx, n.oauth2Timeout)
+	defer cancel()
+	if reqCtx != nil {
+		stop := context.AfterFunc(reqCtx, cancel)
+		defer stop()
+	}
+
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, network, addr)
+	conn, err := d.DialContext(dialCtx, network, addr)
 	if err != nil {
 		return nil, err
 	}
-	if err := conn.SetDeadline(time.Now().Add(oauth2TokenTimeout)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(n.oauth2Timeout)); err != nil {
 		conn.Close()
 		return nil, err
+	}
+	if reqCtx != nil {
+		// Unblock reads and writes when the token request is abandoned.
+		context.AfterFunc(reqCtx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	}
 	return conn, nil
 }
@@ -528,7 +548,7 @@ func oauth2DialContext(ctx context.Context, network, addr string) (net.Conn, err
 func (n *Email) fetchOAuth2Token(ctx context.Context) (string, error) {
 	n.oauth2Once.Do(func() { n.oauth2Sem = make(chan struct{}, 1) })
 
-	ctx, cancel := context.WithTimeout(ctx, oauth2TokenTimeout)
+	ctx, cancel := context.WithTimeout(ctx, n.oauth2Timeout)
 	defer cancel()
 
 	select {
@@ -566,9 +586,13 @@ func (n *Email) requestOAuth2Token(ctx context.Context) (string, error) {
 		n.oauth2Capture = &tokenCapture{}
 		n.oauth2RT = commoncfg.NewOAuth2RoundTripper(secret, n.conf.OAuth2, n.oauth2Capture,
 			commoncfg.WithKeepAlivesDisabled(),
-			commoncfg.WithDialContextFunc(oauth2DialContext),
+			commoncfg.WithDialContextFunc(n.oauth2DialContext),
 		)
 	}
+
+	n.oauth2CtxMu.Lock()
+	n.oauth2Ctx = ctx
+	n.oauth2CtxMu.Unlock()
 
 	// The request is never sent. The round tripper adds the (cached or
 	// freshly fetched) access token and hands it to the capturing transport.

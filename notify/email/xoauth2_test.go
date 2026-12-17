@@ -217,7 +217,7 @@ func newTokenServer(t *testing.T, expiresIn int) *tokenServer {
 }
 
 func newTestEmail(cfg *EmailConfig) *Email {
-	return &Email{conf: cfg, tmpl: &template.Template{}, logger: promslog.NewNopLogger()}
+	return &Email{conf: cfg, tmpl: &template.Template{}, logger: promslog.NewNopLogger(), oauth2Timeout: defaultOAuth2TokenTimeout}
 }
 
 func TestEmailAuthXOAuth2(t *testing.T) {
@@ -503,10 +503,6 @@ func TestEmailAuthXOAuth2StalledTokenEndpoint(t *testing.T) {
 }
 
 func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
-	old := oauth2TokenTimeout
-	oauth2TokenTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { oauth2TokenTimeout = old })
-
 	var requests atomic.Int32
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -531,6 +527,7 @@ func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
 			TokenURL:     srv.URL,
 		},
 	})
+	e.oauth2Timeout = 300 * time.Millisecond
 
 	_, err := e.getAuthToken(context.Background())
 	require.Error(t, err)
@@ -539,6 +536,52 @@ func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
 	// released and a later notification can fetch a token.
 	require.Eventually(t, func() bool {
 		token, err := e.getAuthToken(context.Background())
+		return err == nil && token == "fresh-token"
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func TestEmailAuthXOAuth2CancelReleasesSlot(t *testing.T) {
+	var requests atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			<-release
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"fresh-token","token_type":"Bearer","expires_in":3600}`))
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	e := newTestEmail(&EmailConfig{
+		AuthUsername: "u",
+		OAuth2: &commoncfg.OAuth2{
+			ClientID:     "c",
+			ClientSecret: "s",
+			TokenURL:     srv.URL,
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := e.getAuthToken(ctx)
+		errc <- err
+	}()
+	require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	cancel()
+	require.ErrorIs(t, <-errc, context.Canceled)
+
+	// The token request itself has to stop, not just the caller waiting on
+	// it, so that a later notification gets the slot long before the timeout.
+	require.Eventually(t, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		token, err := e.getAuthToken(ctx)
 		return err == nil && token == "fresh-token"
 	}, 5*time.Second, 50*time.Millisecond)
 }
