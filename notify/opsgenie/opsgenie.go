@@ -32,8 +32,12 @@ import (
 	"github.com/prometheus/alertmanager/template"
 )
 
-// https://docs.opsgenie.com/docs/alert-api - 130 characters meaning runes.
-const maxMessageLenRunes = 130
+const (
+	// https://docs.opsgenie.com/docs/alert-api - 130 characters meaning runes.
+	maxMessageLenRunes = 130
+	// The Create Alert API accepts at most 50 teams and users in visibleTo.
+	maxVisibleTo = 50
+)
 
 // Notifier implements a Notifier for OpsGenie notifications.
 type Notifier struct {
@@ -66,6 +70,7 @@ type opsGenieCreateMessage struct {
 	Details     map[string]string                `json:"details"`
 	Source      string                           `json:"source"`
 	Responders  []opsGenieCreateMessageResponder `json:"responders,omitempty"`
+	VisibleTo   []opsGenieCreateMessageVisibleTo `json:"visibleTo,omitempty"`
 	Tags        []string                         `json:"tags,omitempty"`
 	Note        string                           `json:"note,omitempty"`
 	Priority    string                           `json:"priority,omitempty"`
@@ -78,6 +83,13 @@ type opsGenieCreateMessageResponder struct {
 	Name     string `json:"name,omitempty"`
 	Username string `json:"username,omitempty"`
 	Type     string `json:"type"` // team, user, escalation, schedule etc.
+}
+
+type opsGenieCreateMessageVisibleTo struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Username string `json:"username,omitempty"`
+	Type     string `json:"type"` // team or user.
 }
 
 type opsGenieCloseMessage struct {
@@ -216,6 +228,35 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 			responders = append(responders, responder)
 		}
 
+		var visibleTo []opsGenieCreateMessageVisibleTo
+		for _, v := range n.conf.VisibleTo {
+			entry := opsGenieCreateMessageVisibleTo{
+				ID:       tmpl(v.ID),
+				Name:     tmpl(v.Name),
+				Username: tmpl(v.Username),
+				Type:     strings.ToLower(tmpl(v.Type)),
+			}
+			if err != nil {
+				// A failed template renders empty, which would be reported
+				// below as a bad type instead of the actual error.
+				return nil, false, fmt.Errorf("templating error: %w", err)
+			}
+			if entry.ID == "" && entry.Name == "" && entry.Username == "" {
+				// Nothing to point at, so Opsgenie would reject the request.
+				continue
+			}
+			if !opsgenieVisibleToTypeMatcher.MatchString(entry.Type) {
+				return nil, false, fmt.Errorf("visible_to entry has type %q after templating, expected one of %s", entry.Type, opsgenieVisibleToValidTypesRe)
+			}
+			if err := OpsGenieConfigVisibleTo(entry).checkIdentifier(entry.Type); err != nil {
+				return nil, false, fmt.Errorf("visible_to entry: %w", err)
+			}
+			visibleTo = append(visibleTo, entry)
+		}
+		if len(visibleTo) > maxVisibleTo {
+			return nil, false, fmt.Errorf("visible_to renders %d entries, Opsgenie accepts at most %d", len(visibleTo), maxVisibleTo)
+		}
+
 		msg := &opsGenieCreateMessage{
 			Alias:       alias,
 			Message:     message,
@@ -223,6 +264,7 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 			Details:     details,
 			Source:      tmpl(n.conf.Source),
 			Responders:  responders,
+			VisibleTo:   visibleTo,
 			Tags:        safeSplit(tmpl(n.conf.Tags), ","),
 			Note:        tmpl(n.conf.Note),
 			Priority:    tmpl(n.conf.Priority),
