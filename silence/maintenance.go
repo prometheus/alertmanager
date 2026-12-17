@@ -14,20 +14,20 @@
 package silence
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/prometheus/alertmanager/statestore"
 )
 
-// MaintenanceFunc represents the function to run as part of the periodic maintenance for silences.
-// It returns the size of the snapshot taken or an error if it failed.
-type MaintenanceFunc func() (int64, error)
-
-// Maintenance garbage collects the silence state at the given interval. If the snapshot
-// file is set, a snapshot is written to it afterwards.
-// Terminates on receiving from stopc.
-// If not nil, the last argument is an override for what to do as part of the maintenance - for advanced usage.
-func (s *Silences) Maintenance(interval time.Duration, snapf string, stopc <-chan struct{}, override MaintenanceFunc) {
+// Maintenance garbage collects the silence state at the given interval. If a
+// store is set, a snapshot is saved to it afterwards.
+// Terminates on receiving from stopc, after a final garbage collection and
+// snapshot if a store is set. The context is passed to Store.Save; it does
+// not stop Maintenance.
+func (s *Silences) Maintenance(ctx context.Context, interval time.Duration, stopc <-chan struct{}) {
 	if interval == 0 || stopc == nil {
 		s.logger.Error("interval or stop signal are missing - not running maintenance")
 		return
@@ -35,36 +35,11 @@ func (s *Silences) Maintenance(interval time.Duration, snapf string, stopc <-cha
 	t := time.NewTicker(interval)
 	defer t.Stop()
 
-	var doMaintenance MaintenanceFunc
-	doMaintenance = func() (int64, error) {
-		var size int64
-
-		if _, err := s.GC(); err != nil {
-			return size, err
-		}
-		if snapf == "" {
-			return size, nil
-		}
-		f, err := openReplace(snapf)
-		if err != nil {
-			return size, err
-		}
-		if size, err = s.Snapshot(f); err != nil {
-			f.Close()
-			return size, err
-		}
-		return size, f.Close()
-	}
-
-	if override != nil {
-		doMaintenance = override
-	}
-
-	runMaintenance := func(do MaintenanceFunc) error {
+	runMaintenance := func() error {
 		s.metrics.maintenanceTotal.Inc()
 		s.logger.Debug("Running maintenance")
 		start := s.nowUTC()
-		size, err := do()
+		size, err := s.maintenance(ctx)
 		s.metrics.snapshotSize.Set(float64(size))
 		if err != nil {
 			s.metrics.maintenanceErrorsTotal.Inc()
@@ -80,19 +55,35 @@ Loop:
 		case <-stopc:
 			break Loop
 		case <-t.C:
-			if err := runMaintenance(doMaintenance); err != nil {
+			if err := runMaintenance(); err != nil {
 				s.logger.Error("Running maintenance failed", "err", err)
 			}
 		}
 	}
 
 	// No need for final maintenance if we don't want to snapshot.
-	if snapf == "" {
+	if s.store == nil {
 		return
 	}
-	if err := runMaintenance(doMaintenance); err != nil {
+	if err := runMaintenance(); err != nil {
 		s.logger.Error("Creating shutdown snapshot failed", "err", err)
 	}
+}
+
+// maintenance garbage collects the state and then saves a snapshot to the
+// store if one is set. It returns the size of the snapshot.
+func (s *Silences) maintenance(ctx context.Context) (int64, error) {
+	if _, err := s.GC(); err != nil {
+		return 0, err
+	}
+	if s.store == nil {
+		return 0, nil
+	}
+	b, err := s.snapshot()
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(b)), s.store.Save(ctx, statestore.Silences, b)
 }
 
 // GC runs a garbage collection that removes silences that have ended longer

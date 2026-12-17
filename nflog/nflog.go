@@ -20,13 +20,12 @@ package nflog
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
-	"math/rand"
-	"os"
 	"sync"
 	"time"
 
@@ -38,6 +37,7 @@ import (
 
 	"github.com/prometheus/alertmanager/cluster"
 	pb "github.com/prometheus/alertmanager/nflog/nflogpb"
+	"github.com/prometheus/alertmanager/statestore"
 )
 
 // ErrNotFound is returned for empty query results.
@@ -176,6 +176,7 @@ type Log struct {
 	logger    *slog.Logger
 	metrics   *metrics
 	retention time.Duration
+	store     statestore.Store
 
 	// For now we only store the most recently added log entry.
 	// The key is a serialized concatenation of group key and receiver.
@@ -183,10 +184,6 @@ type Log struct {
 	st        state
 	broadcast func([]byte)
 }
-
-// MaintenanceFunc represents the function to run as part of the periodic maintenance for the nflog.
-// It returns the size of the snapshot taken or an error if it failed.
-type MaintenanceFunc func() (int64, error)
 
 type metrics struct {
 	gcDuration              prometheus.Summary
@@ -315,8 +312,10 @@ func marshalMeshEntry(e *pb.MeshEntry) ([]byte, error) {
 
 // Options configures a new Log implementation.
 type Options struct {
-	SnapshotReader io.Reader
-	SnapshotFile   string
+	// Store keeps the snapshots of the notification log. New loads the last
+	// snapshot from it, and Maintenance saves new ones to it. If it is nil,
+	// the notification log is kept in memory only.
+	Store statestore.Store
 
 	Retention time.Duration
 
@@ -325,10 +324,6 @@ type Options struct {
 }
 
 func (o *Options) validate() error {
-	if o.SnapshotFile != "" && o.SnapshotReader != nil {
-		return errors.New("only one of SnapshotFile and SnapshotReader must be set")
-	}
-
 	if o.Metrics == nil {
 		return errors.New("missing prometheus.Registerer")
 	}
@@ -337,7 +332,8 @@ func (o *Options) validate() error {
 }
 
 // New creates a new notification log based on the provided options.
-// The snapshot is loaded into the Log if it is set.
+// If a store is set, the last snapshot is loaded from it. New takes no
+// context, so it passes context.Background() to Store.Load.
 func New(o Options) (*Log, error) {
 	if err := o.validate(); err != nil {
 		return nil, err
@@ -345,6 +341,7 @@ func New(o Options) (*Log, error) {
 
 	l := &Log{
 		retention: o.Retention,
+		store:     o.Store,
 		logger:    promslog.NewNopLogger(),
 		st:        state{},
 		broadcast: func([]byte) {},
@@ -355,20 +352,14 @@ func New(o Options) (*Log, error) {
 		l.logger = o.Logger
 	}
 
-	if o.SnapshotFile != "" {
-		if r, err := os.Open(o.SnapshotFile); err != nil {
-			if !os.IsNotExist(err) {
-				return nil, err
-			}
-			l.logger.Debug("notification log snapshot file doesn't exist", "err", err)
-		} else {
-			o.SnapshotReader = r
-			defer r.Close()
+	if o.Store != nil {
+		b, err := o.Store.Load(context.Background(), statestore.NotificationLog)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	if o.SnapshotReader != nil {
-		if err := l.loadSnapshot(o.SnapshotReader); err != nil {
+		if len(b) == 0 {
+			l.logger.Debug("no notification log snapshot found")
+		} else if err := l.loadSnapshot(bytes.NewReader(b)); err != nil {
 			return l, err
 		}
 	}
@@ -380,11 +371,12 @@ func (l *Log) now() time.Time {
 	return time.Now()
 }
 
-// Maintenance garbage collects the notification log state at the given interval. If the snapshot
-// file is set, a snapshot is written to it afterwards.
-// Terminates on receiving from stopc.
-// If not nil, the last argument is an override for what to do as part of the maintenance - for advanced usage.
-func (l *Log) Maintenance(interval time.Duration, snapf string, stopc <-chan struct{}, override MaintenanceFunc) {
+// Maintenance garbage collects the notification log state at the given
+// interval. If a store is set, a snapshot is saved to it afterwards.
+// Terminates on receiving from stopc, after a final garbage collection and
+// snapshot if a store is set. The context is passed to Store.Save; it does
+// not stop Maintenance.
+func (l *Log) Maintenance(ctx context.Context, interval time.Duration, stopc <-chan struct{}) {
 	if interval == 0 || stopc == nil {
 		l.logger.Error("interval or stop signal are missing - not running maintenance")
 		return
@@ -392,35 +384,11 @@ func (l *Log) Maintenance(interval time.Duration, snapf string, stopc <-chan str
 	t := time.NewTicker(interval)
 	defer t.Stop()
 
-	var doMaintenance MaintenanceFunc
-	doMaintenance = func() (int64, error) {
-		var size int64
-		if _, err := l.GC(); err != nil {
-			return size, err
-		}
-		if snapf == "" {
-			return size, nil
-		}
-		f, err := openReplace(snapf)
-		if err != nil {
-			return size, err
-		}
-		if size, err = l.Snapshot(f); err != nil {
-			f.Close()
-			return size, err
-		}
-		return size, f.Close()
-	}
-
-	if override != nil {
-		doMaintenance = override
-	}
-
-	runMaintenance := func(do func() (int64, error)) error {
+	runMaintenance := func() error {
 		l.metrics.maintenanceTotal.Inc()
 		start := l.now().UTC()
 		l.logger.Debug("Running maintenance")
-		size, err := do()
+		size, err := l.maintenance(ctx)
 		l.metrics.snapshotSize.Set(float64(size))
 		if err != nil {
 			l.metrics.maintenanceErrorsTotal.Inc()
@@ -436,19 +404,35 @@ Loop:
 		case <-stopc:
 			break Loop
 		case <-t.C:
-			if err := runMaintenance(doMaintenance); err != nil {
+			if err := runMaintenance(); err != nil {
 				l.logger.Error("Running maintenance failed", "err", err)
 			}
 		}
 	}
 
 	// No need to run final maintenance if we don't want to snapshot.
-	if snapf == "" {
+	if l.store == nil {
 		return
 	}
-	if err := runMaintenance(doMaintenance); err != nil {
+	if err := runMaintenance(); err != nil {
 		l.logger.Error("Creating shutdown snapshot failed", "err", err)
 	}
+}
+
+// maintenance garbage collects the state and then saves a snapshot to the
+// store if one is set. It returns the size of the snapshot.
+func (l *Log) maintenance(ctx context.Context) (int64, error) {
+	if _, err := l.GC(); err != nil {
+		return 0, err
+	}
+	if l.store == nil {
+		return 0, nil
+	}
+	b, err := l.snapshot()
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(b)), l.store.Save(ctx, statestore.NotificationLog, b)
 }
 
 func receiverKey(r *pb.Receiver) string {
@@ -585,18 +569,23 @@ func (l *Log) loadSnapshot(r io.Reader) error {
 
 // Snapshot implements the Log interface.
 func (l *Log) Snapshot(w io.Writer) (int64, error) {
+	b, err := l.snapshot()
+	if err != nil {
+		return 0, err
+	}
+
+	return io.Copy(w, bytes.NewReader(b))
+}
+
+// snapshot serializes the full state.
+func (l *Log) snapshot() ([]byte, error) {
 	start := time.Now()
 	defer func() { l.metrics.snapshotDuration.Observe(time.Since(start).Seconds()) }()
 
 	l.mtx.RLock()
 	defer l.mtx.RUnlock()
 
-	b, err := l.st.MarshalBinary()
-	if err != nil {
-		return 0, err
-	}
-
-	return io.Copy(w, bytes.NewReader(b))
+	return l.st.MarshalBinary()
 }
 
 // MarshalBinary serializes all contents of the notification log.
@@ -637,36 +626,4 @@ func (l *Log) SetBroadcast(f func([]byte)) {
 	l.mtx.Lock()
 	l.broadcast = f
 	l.mtx.Unlock()
-}
-
-// replaceFile wraps a file that is moved to another filename on closing.
-type replaceFile struct {
-	*os.File
-	filename string
-}
-
-func (f *replaceFile) Close() error {
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.File.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), f.filename)
-}
-
-// openReplace opens a new temporary file that is moved to filename on closing.
-func openReplace(filename string) (*replaceFile, error) {
-	tmpFilename := fmt.Sprintf("%s.%x", filename, uint64(rand.Int63()))
-
-	f, err := os.Create(tmpFilename)
-	if err != nil {
-		return nil, err
-	}
-
-	rf := &replaceFile{
-		File:     f,
-		filename: filename,
-	}
-	return rf, nil
 }
