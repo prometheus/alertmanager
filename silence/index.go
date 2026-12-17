@@ -15,6 +15,7 @@ package silence
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/prometheus/alertmanager/pkg/labels"
@@ -109,4 +110,16 @@ func (s *Silences) indexSilence(sil *pb.Silence) {
 		s.metrics.matcherCompileIndexSilenceErrorsTotal.Inc()
 		s.logger.Error("Failed to compile silence matchers", "silence_id", sil.Id, "err", err)
 	}
+}
+
+func (s *Silences) reindexSilence(sil *pb.Silence) {
+	// Keep one entry per silence ID in s.vi so CountState, unfiltered Query,
+	// and GC do not see duplicate records for an updated silence.
+	for i := range slices.Backward(s.vi) {
+		if s.vi[i].id == sil.Id {
+			s.vi = slices.Delete(s.vi, i, i+1)
+			break
+		}
+	}
+	s.indexSilence(sil)
 }
