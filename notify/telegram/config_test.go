@@ -100,3 +100,18 @@ parse_mode: invalid
 		})
 	}
 }
+
+func TestTelegramNegativeTimeout(t *testing.T) {
+	in := `
+chat_id: 123
+timeout: -5s
+`
+	var cfg TelegramConfig
+	err := yaml.UnmarshalStrict([]byte(in), &cfg)
+	if err == nil {
+		t.Fatalf("no error returned, expected: timeout must not be negative in telegram config")
+	}
+	if err.Error() != "timeout must not be negative in telegram config" {
+		t.Errorf("expected: timeout must not be negative in telegram config, got: %v", err)
+	}
+}
