@@ -192,8 +192,10 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 	}
 	for _, receiver := range cfg.Receivers {
 		for _, ec := range receiver.EmailConfigs {
-			// Configs inheriting the global OAuth 2.0 settings share the
-			// pointer, which has already been resolved above.
+			// Configs inheriting the global OAuth 2.0 settings hold their own
+			// copy of it, made before the paths were resolved, so each copy
+			// is resolved here. The pointer check only skips a config that
+			// still shares the global settings, which are resolved above.
 			if ec.OAuth2 != nil && ec.OAuth2 != cfg.Global.SMTPOAuth2 {
 				ec.OAuth2.SetDirectory(baseDir)
 			}
