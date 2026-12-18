@@ -503,10 +503,14 @@ func TestEmailAuthXOAuth2StalledTokenEndpoint(t *testing.T) {
 }
 
 func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
-	var requests atomic.Int32
+	// Every request stalls until the first token fetch has failed. The OAuth2
+	// client can retry with another auth style after the first attempt, so
+	// stalling only the first request would let the retry succeed.
+	var stall atomic.Bool
+	stall.Store(true)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 1 {
+		if stall.Load() {
 			// Accept the request and never answer it.
 			<-release
 			return
@@ -531,6 +535,7 @@ func TestEmailAuthXOAuth2StalledTokenEndpointRecovers(t *testing.T) {
 
 	_, err := e.getAuthToken(context.Background())
 	require.Error(t, err)
+	stall.Store(false)
 
 	// The stalled token request has to end on its own so that the slot is
 	// released and a later notification can fetch a token.
