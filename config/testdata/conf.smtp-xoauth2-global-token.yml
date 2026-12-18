@@ -1,0 +1,11 @@
+global:
+  smtp_smarthost: 'localhost:587'
+  smtp_from: 'alertmanager@example.org'
+  smtp_auth_username: 'globaluser@example.org'
+  smtp_auth_token_file: '/tmp/globaltoken'
+route:
+  receiver: 'email-notifications'
+receivers:
+  - name: 'email-notifications'
+    email_configs:
+      - to: 'one@example.org'

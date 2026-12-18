@@ -634,7 +634,7 @@ func TestEmailConfigNoAuthMechs(t *testing.T) {
 	email := &Email{
 		conf: &EmailConfig{AuthUsername: "test"}, tmpl: &template.Template{}, logger: promslog.NewNopLogger(),
 	}
-	_, err := email.auth("")
+	_, err := email.auth(context.Background(), "")
 	require.Error(t, err)
 	require.Equal(t, "unknown auth mechanism: ", err.Error())
 }
@@ -644,19 +644,19 @@ func TestEmailConfigMissingAuthParam(t *testing.T) {
 	email := &Email{
 		conf: conf, tmpl: &template.Template{}, logger: promslog.NewNopLogger(),
 	}
-	_, err := email.auth("CRAM-MD5")
+	_, err := email.auth(context.Background(), "CRAM-MD5")
 	require.Error(t, err)
 	require.Equal(t, "missing secret for CRAM-MD5 auth mechanism", err.Error())
 
-	_, err = email.auth("PLAIN")
+	_, err = email.auth(context.Background(), "PLAIN")
 	require.Error(t, err)
 	require.Equal(t, "missing password for PLAIN auth mechanism", err.Error())
 
-	_, err = email.auth("LOGIN")
+	_, err = email.auth(context.Background(), "LOGIN")
 	require.Error(t, err)
 	require.Equal(t, "missing password for LOGIN auth mechanism", err.Error())
 
-	_, err = email.auth("PLAIN LOGIN")
+	_, err = email.auth(context.Background(), "PLAIN LOGIN")
 	require.Error(t, err)
 	require.Equal(t, "missing password for PLAIN auth mechanism\nmissing password for LOGIN auth mechanism", err.Error())
 }
@@ -665,7 +665,7 @@ func TestEmailNoUsernameStillOk(t *testing.T) {
 	email := &Email{
 		conf: &EmailConfig{}, tmpl: &template.Template{}, logger: promslog.NewNopLogger(),
 	}
-	a, err := email.auth("CRAM-MD5")
+	a, err := email.auth(context.Background(), "CRAM-MD5")
 	require.NoError(t, err)
 	require.Nil(t, a)
 }
