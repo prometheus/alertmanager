@@ -324,13 +324,8 @@ func validateAndTruncateMessage(message string, maxMessageSizeInBytes int) (stri
 	if !utf8.ValidString(message) {
 		return "", false, fmt.Errorf("non utf8 encoded message string")
 	}
-	if len(message) <= maxMessageSizeInBytes {
-		return message, false, nil
-	}
-	// If the message is larger than our specified size we have to truncate.
-	truncated := make([]byte, maxMessageSizeInBytes)
-	copy(truncated, message)
-	return string(truncated), true, nil
+	truncated, isTruncated := notify.TruncateInBytes(message, maxMessageSizeInBytes)
+	return truncated, isTruncated, nil
 }
 
 func (n *Notifier) createMessageAttributes(tmpl func(string) string) map[string]snstypes.MessageAttributeValue {
