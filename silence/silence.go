@@ -224,7 +224,7 @@ func (s *Silences) Set(ctx context.Context, sil *pb.Silence) error {
 	}
 
 	if ok && canUpdate(prev, sil, now) {
-		sil.UpdatedAt = timestamppb.New(now)
+		sil.UpdatedAt = timestamppb.New(nextUpdatedAt(prev, now))
 		msil := s.toMeshSilence(sil)
 		if err := s.checkSizeLimits(msil); err != nil {
 			return err
@@ -332,15 +332,31 @@ func (s *Silences) Expire(ctx context.Context, id string) error {
 	return s.expire(id, s.nowUTC())
 }
 
+// nextUpdatedAt returns the UpdatedAt for a local write replacing prev: now, or
+// just after prev's UpdatedAt if that is not before now. A peer whose clock is
+// ahead stamps its writes in this replica's future, and merge only keeps a
+// version with a later UpdatedAt, so stamping now would drop the write.
+//
+// This converges however far ahead the peer's clock is. The cost is that
+// UpdatedAt can show a time in the future until the silence is garbage
+// collected. Do not clamp the result to now: that brings back silently
+// dropped writes, which is worse than a future UpdatedAt.
+func nextUpdatedAt(prev *pb.Silence, now time.Time) time.Time {
+	if p := prev.UpdatedAt.AsTime(); !p.Before(now) {
+		return p.Add(time.Nanosecond)
+	}
+	return now
+}
+
 // Expire the silence with the given ID immediately.
 // It is idempotent, nil is returned if the silence already expired before it is GC'd.
 // If the silence is not found an error is returned.
 func (s *Silences) expire(id string, now time.Time) error {
-	sil, ok := s.getSilence(id)
+	prev, ok := s.getSilence(id)
 	if !ok {
 		return ErrNotFound
 	}
-	sil = cloneSilence(sil)
+	sil := cloneSilence(prev)
 	switch StateFromProtoAt(sil, now) {
 	case SilenceStateExpired:
 		return nil
@@ -351,7 +367,7 @@ func (s *Silences) expire(id string, now time.Time) error {
 		sil.StartsAt = timestamppb.New(now)
 		sil.EndsAt = timestamppb.New(now)
 	}
-	sil.UpdatedAt = timestamppb.New(now)
+	sil.UpdatedAt = timestamppb.New(nextUpdatedAt(prev, now))
 	if s.logging {
 		s.logSilence("expire silence", sil)
 	}

@@ -249,3 +249,165 @@ func TestSilenceAnnotations(t *testing.T) {
 		}
 	})
 }
+
+// TestSilenceWriteAfterPeerClockAhead checks that expiring or updating a
+// silence last written by a peer whose clock is ahead takes effect, locally
+// and on the peers it is gossiped to.
+func TestSilenceWriteAfterPeerClockAhead(t *testing.T) {
+	m := &pb.Matcher{Type: pb.Matcher_EQUAL, Name: "a", Pattern: "b"}
+	cases := []struct {
+		name  string
+		write func(t *testing.T, s *Silences, sil *pb.Silence) string
+		check func(t *testing.T, s *Silences, now time.Time, newID string)
+	}{
+		{
+			name: "expire",
+			write: func(t *testing.T, s *Silences, _ *pb.Silence) string {
+				require.NoError(t, s.Expire(t.Context(), "a"))
+				return ""
+			},
+			check: func(t *testing.T, s *Silences, now time.Time, _ string) {
+				sil, err := s.QueryOne(t.Context(), QIDs("a"))
+				require.NoError(t, err)
+				require.Equal(t, now, sil.EndsAt.AsTime())
+				require.Equal(t, SilenceStateExpired, StateFromProtoAt(sil, now))
+			},
+		},
+		{
+			name: "update in place",
+			write: func(t *testing.T, s *Silences, sil *pb.Silence) string {
+				sil.Comment = "updated"
+				sil.EndsAt = timestamppb.New(sil.EndsAt.AsTime().Add(-30 * time.Minute))
+				require.NoError(t, s.Set(t.Context(), sil))
+				require.Equal(t, "a", sil.Id)
+				return ""
+			},
+			check: func(t *testing.T, s *Silences, now time.Time, _ string) {
+				sil, err := s.QueryOne(t.Context(), QIDs("a"))
+				require.NoError(t, err)
+				require.Equal(t, "updated", sil.Comment)
+				require.Equal(t, now.Add(30*time.Minute), sil.EndsAt.AsTime())
+			},
+		},
+		{
+			name: "replace",
+			write: func(t *testing.T, s *Silences, sil *pb.Silence) string {
+				sil.MatcherSets = []*pb.MatcherSet{{Matchers: []*pb.Matcher{{Type: pb.Matcher_EQUAL, Name: "a", Pattern: "c"}}}}
+				require.NoError(t, s.Set(t.Context(), sil))
+				require.NotEqual(t, "a", sil.Id)
+				return sil.Id
+			},
+			check: func(t *testing.T, s *Silences, now time.Time, newID string) {
+				sil, err := s.QueryOne(t.Context(), QIDs("a"))
+				require.NoError(t, err)
+				require.Equal(t, now, sil.EndsAt.AsTime())
+				require.Equal(t, SilenceStateExpired, StateFromProtoAt(sil, now))
+				sil, err = s.QueryOne(t.Context(), QIDs(newID))
+				require.NoError(t, err)
+				require.Equal(t, SilenceStateActive, StateFromProtoAt(sil, now))
+				require.Equal(t, now, sil.UpdatedAt.AsTime())
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+				require.NoError(t, err)
+				peer, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+				require.NoError(t, err)
+
+				now := local.nowUTC()
+				ahead := now.Add(10 * time.Second)
+				// Written by a replica whose clock is 10s ahead.
+				b, err := marshalMeshSilence(&pb.MeshSilence{
+					Silence: &pb.Silence{
+						Id:          "a",
+						MatcherSets: []*pb.MatcherSet{{Matchers: []*pb.Matcher{m}}},
+						StartsAt:    timestamppb.New(now.Add(-time.Minute)),
+						EndsAt:      timestamppb.New(now.Add(time.Hour)),
+						UpdatedAt:   timestamppb.New(ahead),
+						Comment:     "maintenance",
+					},
+					ExpiresAt: timestamppb.New(now.Add(2 * time.Hour)),
+				})
+				require.NoError(t, err)
+				require.NoError(t, local.Merge(b))
+				require.NoError(t, peer.Merge(b))
+
+				var sent [][]byte
+				local.SetBroadcast(func(b []byte) { sent = append(sent, b) })
+
+				sil, err := local.QueryOne(t.Context(), QIDs("a"))
+				require.NoError(t, err)
+				newID := tc.write(t, local, cloneSilence(sil))
+
+				for _, b := range sent {
+					require.NoError(t, peer.Merge(b))
+				}
+				for _, s := range []*Silences{local, peer} {
+					tc.check(t, s, now, newID)
+					sil, err := s.QueryOne(t.Context(), QIDs("a"))
+					require.NoError(t, err)
+					require.Equal(t, ahead.Add(time.Nanosecond), sil.UpdatedAt.AsTime())
+				}
+			})
+		})
+	}
+}
+
+// TestSilenceConcurrentWritesAfterPeerClockAhead checks that two replicas
+// writing to the same future-stamped silence at the same time, which gives
+// both writes the same UpdatedAt, converge on the same version.
+func TestSilenceConcurrentWritesAfterPeerClockAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+		b, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+
+		now := a.nowUTC()
+		ahead := now.Add(10 * time.Second)
+		msg, err := marshalMeshSilence(&pb.MeshSilence{
+			Silence: &pb.Silence{
+				Id:          "a",
+				MatcherSets: []*pb.MatcherSet{{Matchers: []*pb.Matcher{{Type: pb.Matcher_EQUAL, Name: "a", Pattern: "b"}}}},
+				StartsAt:    timestamppb.New(now.Add(-time.Minute)),
+				EndsAt:      timestamppb.New(now.Add(time.Hour)),
+				UpdatedAt:   timestamppb.New(ahead),
+				Comment:     "maintenance",
+			},
+			ExpiresAt: timestamppb.New(now.Add(2 * time.Hour)),
+		})
+		require.NoError(t, err)
+		require.NoError(t, a.Merge(msg))
+		require.NoError(t, b.Merge(msg))
+
+		var sentA, sentB [][]byte
+		a.SetBroadcast(func(m []byte) { sentA = append(sentA, m) })
+		b.SetBroadcast(func(m []byte) { sentB = append(sentB, m) })
+
+		// a expires the silence while b edits its comment.
+		require.NoError(t, a.Expire(t.Context(), "a"))
+		sil, err := b.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		sil = cloneSilence(sil)
+		sil.Comment = "updated"
+		require.NoError(t, b.Set(t.Context(), sil))
+		require.Equal(t, "a", sil.Id)
+
+		for _, m := range sentA {
+			require.NoError(t, b.Merge(m))
+		}
+		for _, m := range sentB {
+			require.NoError(t, a.Merge(m))
+		}
+
+		silA, err := a.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		silB, err := b.QueryOne(t.Context(), QIDs("a"))
+		require.NoError(t, err)
+		require.Equal(t, ahead.Add(time.Nanosecond), silA.UpdatedAt.AsTime())
+		require.True(t, proto.Equal(silA, silB), "replicas diverged:\n%v\n%v", silA, silB)
+	})
+}
