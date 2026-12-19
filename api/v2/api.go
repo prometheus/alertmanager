@@ -350,8 +350,6 @@ func (api *API) postAlertsHandler(params alert_ops.PostAlertsParams) middleware.
 	ctx, span := tracer.Start(eventrecorder.WithEventRecording(params.HTTPRequest.Context()), "api.postAlertsHandler")
 	defer span.End()
 
-	alerts := OpenAPIAlertsToAlerts(ctx, params.Alerts)
-
 	now := time.Now()
 
 	api.mtx.RLock()
@@ -360,11 +358,11 @@ func (api *API) postAlertsHandler(params alert_ops.PostAlertsParams) middleware.
 
 	// Make a best effort to insert all alerts that are valid.
 	var (
-		validAlerts    = make([]*alert.Alert, 0, len(alerts))
+		validAlerts    = make([]*alert.Alert, 0, len(params.Alerts))
 		validationErrs error
 	)
-	for i := range alerts {
-		alrt := &alerts[i]
+	for _, apiAlert := range params.Alerts {
+		alrt := OpenAPIAlertToAlert(apiAlert)
 		// Ensure StartsAt is set.
 		if alrt.StartsAt.IsZero() {
 			if alrt.EndsAt.IsZero() {
@@ -388,14 +386,14 @@ func (api *API) postAlertsHandler(params alert_ops.PostAlertsParams) middleware.
 
 		removeEmptyLabels(alrt.Labels)
 
-		if err := alert.Validate(alrt); err != nil {
+		if err := alert.Validate(&alrt); err != nil {
 			validationErrs = errors.Join(validationErrs, err)
 			api.m.Invalid().Inc()
 			continue
 		}
 		// Labels are final at this point, so the alert can be fingerprinted
 		// and become an internal alert.
-		validAlerts = append(validAlerts, alert.New(*alrt, now, timeout))
+		validAlerts = append(validAlerts, alert.New(alrt, now, timeout))
 	}
 	if err := api.alerts.Put(ctx, validAlerts...); err != nil {
 		message := "Failed to create alerts"

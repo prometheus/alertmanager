@@ -374,31 +374,42 @@ func TestSystemdNotifierReloadRetryOrdering(t *testing.T) {
 
 // TestSystemdNotifyTimeout checks that a full receive queue cannot block a send indefinitely.
 func TestSystemdNotifyTimeout(t *testing.T) {
-	expectFullQueue := func(err error) {
-		t.Helper()
-		// BSD systems can return ENOBUFS without waiting for the deadline.
-		if !errors.Is(err, syscall.ENOBUFS) {
-			require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-		}
-	}
 	conn := systemdSocket(t)
-	sender, err := net.DialUnix("unixgram", nil, conn.LocalAddr().(*net.UnixAddr))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, sender.Close()) })
-	require.NoError(t, sender.SetWriteDeadline(time.Now().Add(systemdNotifyTimeout)))
-	for err == nil {
-		_, err = sender.Write([]byte("full"))
-	}
-	expectFullQueue(err)
+	fillSystemdQueue(t, conn)
 
 	done := make(chan error, 1)
 	go func() { done <- sendSystemdNotification(conn.LocalAddr().String(), "READY=1") }()
 	select {
 	case err := <-done:
-		expectFullQueue(err)
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
 	case <-time.After(5 * time.Second):
 		t.Fatal("notification send exceeded its deadline")
 	}
+}
+
+// fillSystemdQueue sends datagrams until the kernel reports the receive queue full.
+// Non-blocking writes keep this independent of timing; a write deadline could
+// expire under load before the queue is full.
+func fillSystemdQueue(t *testing.T, conn *net.UnixConn) {
+	t.Helper()
+	sender, err := net.DialUnix("unixgram", nil, conn.LocalAddr().(*net.UnixAddr))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sender.Close()) })
+	raw, err := sender.SyscallConn()
+	require.NoError(t, err)
+	payload := []byte("full")
+	var writeErr error
+	require.NoError(t, raw.Write(func(fd uintptr) bool {
+		// Queued datagrams are charged to the sender's buffer, so it cannot
+		// hold more than this many; the loop is bounded even if EAGAIN never comes.
+		sndbuf, err := syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+		require.NoError(t, err)
+		for i := 0; i <= sndbuf/len(payload) && writeErr == nil; i++ {
+			_, writeErr = syscall.Write(int(fd), payload)
+		}
+		return true
+	}))
+	require.ErrorIs(t, writeErr, syscall.EAGAIN)
 }
 
 // TestSanitizeStatusLength checks the byte limit and complete UTF-8 characters.

@@ -16,7 +16,6 @@ package labels
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,14 +36,15 @@ const (
 )
 
 func (m MatchType) String() string {
-	typeToStr := map[MatchType]string{
-		MatchEqual:     "=",
-		MatchNotEqual:  "!=",
-		MatchRegexp:    "=~",
-		MatchNotRegexp: "!~",
-	}
-	if str, ok := typeToStr[m]; ok {
-		return str
+	switch m {
+	case MatchEqual:
+		return "="
+	case MatchNotEqual:
+		return "!="
+	case MatchRegexp:
+		return "=~"
+	case MatchNotRegexp:
+		return "!~"
 	}
 	panic("unknown match type")
 }
@@ -77,9 +77,9 @@ func NewMatcher(t MatchType, n, v string) (*Matcher, error) {
 
 func (m *Matcher) String() string {
 	if strings.ContainsFunc(m.Name, isReserved) {
-		return fmt.Sprintf(`%s%s%s`, strconv.Quote(m.Name), m.Type, strconv.Quote(m.Value))
+		return strconv.Quote(m.Name) + m.Type.String() + strconv.Quote(m.Value)
 	}
-	return fmt.Sprintf(`%s%s"%s"`, m.Name, m.Type, openMetricsEscape(m.Value))
+	return m.Name + m.Type.String() + `"` + openMetricsEscape(m.Value) + `"`
 }
 
 // Matches returns whether the matcher matches the given string value.
@@ -143,17 +143,18 @@ func (m *Matcher) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+var openMetricsReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	"\n", `\n`,
+	`"`, `\"`,
+)
+
 // openMetricsEscape is similar to the usual string escaping, but more
 // restricted. It merely replaces a new-line character with '\n', a double-quote
 // character with '\"', and a backslash with '\\', which is the escaping used by
 // OpenMetrics.
 func openMetricsEscape(s string) string {
-	r := strings.NewReplacer(
-		`\`, `\\`,
-		"\n", `\n`,
-		`"`, `\"`,
-	)
-	return r.Replace(s)
+	return openMetricsReplacer.Replace(s)
 }
 
 // Matchers is a slice of Matchers that is sortable, implements Stringer, and

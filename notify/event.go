@@ -23,18 +23,6 @@ import (
 	"github.com/prometheus/alertmanager/eventrecorder"
 )
 
-func extractAlertGroupInfo(ctx context.Context) eventrecorder.AlertGroup {
-	groupKey, _ := ExtractGroupKey(ctx)
-	receiverName, _ := ReceiverName(ctx)
-	groupLabels, _ := GroupLabels(ctx)
-	groupMatchers, _ := GroupMatchers(ctx)
-	aggrGroupID, _ := AggrGroupID(ctx)
-
-	return eventrecorder.NewAlertGroup(
-		groupKey.String(), groupLabels, groupKey.Hash(), receiverName, groupMatchers, aggrGroupID,
-	)
-}
-
 func alertDetailsByHash(alerts []*alert.Alert) map[uint64]*alert.Alert {
 	result := make(map[uint64]*alert.Alert, len(alerts))
 	for _, alrt := range alerts {
@@ -90,6 +78,7 @@ func newNotificationEvent(ctx context.Context, alerts []*alert.Alert, integratio
 	notifyReason, _ := NotificationReason(ctx)
 	repeatInterval, _ := RepeatInterval(ctx)
 	flushID, _ := FlushID(ctx)
+	groupInfo, _ := GroupInfo(ctx)
 	firingHashes, _ := FiringAlerts(ctx)
 	resolvedHashes, _ := ResolvedAlerts(ctx)
 	details := alertDetailsByHash(alerts)
@@ -103,21 +92,11 @@ func newNotificationEvent(ctx context.Context, alerts []*alert.Alert, integratio
 		FiringAlerts:   groupedAlertReferences(alertDetailsForHashes(details, firingHashes)),
 		ResolvedAlerts: groupedAlertReferences(alertDetailsForHashes(details, resolvedHashes)),
 		MutedAlerts:    groupedAlertReferences(muted),
-		Group:          extractAlertGroupInfo(ctx),
+		Group:          groupInfo,
 		RepeatInterval: repeatInterval,
 		Reason:         notifyReasonToEvent(notifyReason),
 		FlushID:        flushID,
 		Integration:    integration.Name(),
 		IntegrationIdx: int64(integration.Index()),
 	})
-}
-
-// NewAlertResolvedEvent constructs alert-resolved event data.
-func NewAlertResolvedEvent(groupInfo eventrecorder.AlertGroup, alrt *alert.Alert) eventrecorder.EventData {
-	return eventrecorder.NewAlertResolvedEvent(groupInfo, eventrecorder.NewGroupedAlert(alrt))
-}
-
-// NewAlertGroupedEvent constructs alert-grouped event data.
-func NewAlertGroupedEvent(groupInfo eventrecorder.AlertGroup, alrt *alert.Alert) eventrecorder.EventData {
-	return eventrecorder.NewAlertGroupedEvent(groupInfo, eventrecorder.NewGroupedAlert(alrt))
 }
