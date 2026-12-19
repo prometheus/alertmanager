@@ -118,3 +118,17 @@ func TestOpsgenieTypeMatcher(t *testing.T) {
 		}
 	}
 }
+
+func TestOpsGenieResponderTypeNormalizedToLowercase(t *testing.T) {
+	var cfg OpsGenieConfig
+	in := "api_key: xyz\nresponders:\n- id: foo\n  type: scheDule\n- name: bar,baz\n  type: TEAMS\n- username: fred\n  type: USER\napi_url: http://example.com\n"
+	if err := yaml.UnmarshalStrict([]byte(in), &cfg); err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	want := []string{"schedule", "teams", "user"}
+	for i, w := range want {
+		if cfg.Responders[i].Type != w {
+			t.Errorf("responder %d type = %q, want %q", i, cfg.Responders[i].Type, w)
+		}
+	}
+}
