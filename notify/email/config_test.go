@@ -130,6 +130,14 @@ threading:
 `,
 		},
 		{
+			name: "with threading enabled and no thread_by_date - it defaults to daily",
+			in: `
+to: foobar@example.com
+threading:
+  enabled: true
+`,
+		},
+		{
 			name: "with invalid threading - it fails",
 			in: `
 to: foobar@example.com
@@ -155,6 +163,9 @@ headers: {X-Custom-Header: CustomValue, X-CUSTOM-HEADER: AnotherValue}
 			err := yaml.UnmarshalStrict([]byte(tt.in), &cfg)
 
 			require.Equal(t, tt.expected, err)
+			if tt.expected == nil && cfg.Threading.Enabled {
+				require.Equal(t, "daily", cfg.Threading.ThreadByDate)
+			}
 		})
 	}
 }
