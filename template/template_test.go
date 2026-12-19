@@ -133,6 +133,25 @@ func TestAlertsResolved(t *testing.T) {
 	}
 }
 
+func TestDataCommonAnnotationsWithEmptyValues(t *testing.T) {
+	t.Parallel()
+
+	tmpl := &Template{ExternalURL: &url.URL{}}
+	first := alert.New(model.Alert{
+		Labels:      model.LabelSet{"instance": "a"},
+		Annotations: model.LabelSet{"shared": "", "only_a": ""},
+	}, time.Time{}, false)
+	second := alert.New(model.Alert{
+		Labels:      model.LabelSet{"instance": "b"},
+		Annotations: model.LabelSet{"shared": "", "only_b": ""},
+	}, time.Time{}, false)
+
+	for _, alerts := range [][]*alert.Alert{{first, second}, {second, first}} {
+		data := tmpl.Data("webhook", nil, nil, "firing", alerts...)
+		require.Equal(t, KV{"shared": ""}, data.CommonAnnotations)
+	}
+}
+
 func TestData(t *testing.T) {
 	u, err := url.Parse("http://example.com/")
 	require.NoError(t, err)
