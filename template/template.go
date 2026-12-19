@@ -310,7 +310,8 @@ var DefaultFuncs = FuncMap{
 			return "", fmt.Errorf("join expects a slice or array, got %T", v)
 		}
 	},
-	"match": regexp.MatchString,
+	"match":     regexp.MatchString,
+	"quoteMeta": regexp.QuoteMeta,
 	"safeHtml": func(text string) tmplhtml.HTML {
 		return tmplhtml.HTML(text)
 	},
@@ -587,7 +588,7 @@ func (t *Template) Data(recv string, groupLabels, routeLabels model.LabelSet, no
 	typedAlerts := alert.Alerts(alerts...)
 
 	data := &Data{
-		Receiver:           regexp.QuoteMeta(recv),
+		Receiver:           recv,
 		Status:             string(typedAlerts.Status()),
 		Alerts:             make(Alerts, 0, len(alerts)),
 		NotificationReason: notificationReason,
