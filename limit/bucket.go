@@ -97,7 +97,7 @@ func NewBucket[V comparable](capacity int) *Bucket[V] {
 	}
 }
 
-// IsStale returns true if the latest item in the bucket is expired.
+// IsStale returns true if every item in the bucket is expired.
 func (b *Bucket[V]) IsStale() (stale bool) {
 	b.mtx.Lock()
 	defer b.mtx.Unlock()
@@ -105,8 +105,13 @@ func (b *Bucket[V]) IsStale() (stale bool) {
 		return true
 	}
 
-	latest := b.items[b.items.Len()-1]
-	return latest.expired(time.Now())
+	now := time.Now()
+	for _, it := range b.items {
+		if !it.expired(now) {
+			return false
+		}
+	}
+	return true
 }
 
 // Upsert tries to add a new value and its priority to the bucket.
