@@ -15,6 +15,7 @@ package eventrecorder
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"net/http"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -144,6 +146,7 @@ const (
 	defaultHTTPBatchMaxEvents  = 100
 	defaultHTTPBatchMaxBytes   = 1 << 20
 	defaultHTTPBatchInterval   = 100 * time.Millisecond
+	defaultWebhookCloseTimeout = 30 * time.Second
 	webhookQueueSize           = 1024
 )
 
@@ -164,10 +167,19 @@ type WebhookOutput struct {
 	logger       *slog.Logger
 	drops        prometheus.Counter
 	work         chan []byte
-	batches      chan []byte
+	batches      chan webhookBatch
 	done         chan struct{}
-	cancel       chan struct{} // closed after drain to abort remaining retries
+	ctx          context.Context    // canceled once the drain period in Close is over
+	stopRequests context.CancelFunc // cancels ctx
+	closeTimeout time.Duration
+	closeDrops   atomic.Int64 // events dropped because the drain period was over
 	wg           sync.WaitGroup
+}
+
+// webhookBatch is a JSON array of events ready to be POSTed.
+type webhookBatch struct {
+	data   []byte
+	events int
 }
 
 type httpBatchConfig struct {
@@ -247,6 +259,7 @@ func newWebhookOutput(cfg WebhookOutputConfig, kind string, batch *httpBatchConf
 	if err != nil {
 		return nil, err
 	}
+	ctx, stopRequests := context.WithCancel(context.Background())
 	wo := &WebhookOutput{
 		client:       client,
 		url:          urlStr,
@@ -260,12 +273,14 @@ func newWebhookOutput(cfg WebhookOutputConfig, kind string, batch *httpBatchConf
 		drops:        dropsCounter.WithLabelValues(name),
 		work:         make(chan []byte, webhookQueueSize),
 		done:         make(chan struct{}),
-		cancel:       make(chan struct{}),
+		ctx:          ctx,
+		stopRequests: stopRequests,
+		closeTimeout: defaultWebhookCloseTimeout,
 	}
 
 	if batch != nil {
 		wo.wg.Add(1)
-		wo.batches = make(chan []byte, workers)
+		wo.batches = make(chan webhookBatch, workers)
 		go wo.batchLoop()
 		for range workers {
 			wo.wg.Add(1)
@@ -309,13 +324,13 @@ func (wo *WebhookOutput) worker() {
 	for {
 		select {
 		case data := <-wo.work:
-			wo.postWithRetry(data)
+			wo.postWithRetry(data, 1) // one event
 		case <-wo.done:
 			// Drain remaining items.
 			for {
 				select {
 				case data := <-wo.work:
-					wo.postWithRetry(data)
+					wo.postWithRetry(data, 1) // one event
 				default:
 					return
 				}
@@ -345,7 +360,7 @@ func (wo *WebhookOutput) batchLoop() {
 		if len(batch) == 0 {
 			return
 		}
-		wo.batches <- jsonArray(batch, batchSize)
+		wo.batches <- webhookBatch{data: jsonArray(batch, batchSize), events: len(batch)}
 		batch = batch[:0]
 		batchSize = 2
 	}
@@ -391,8 +406,8 @@ func (wo *WebhookOutput) batchLoop() {
 
 func (wo *WebhookOutput) batchDeliveryWorker() {
 	defer wo.wg.Done()
-	for data := range wo.batches {
-		wo.postWithRetry(data)
+	for b := range wo.batches {
+		wo.postWithRetry(b.data, b.events)
 	}
 }
 
@@ -408,10 +423,21 @@ func jsonArray(events [][]byte, size int) []byte {
 	return append(data, ']')
 }
 
-func (wo *WebhookOutput) postWithRetry(data []byte) {
+// postWithRetry delivers data, which holds the given number of events.
+// Once Close has given up draining, the remaining events are dropped and
+// counted instead of being sent.
+func (wo *WebhookOutput) postWithRetry(data []byte, events int) {
 	for attempt := range wo.maxRetries {
+		if wo.ctx.Err() != nil {
+			wo.closeDrops.Add(int64(events))
+			return
+		}
 		err := wo.post(data)
 		if err == nil {
+			return
+		}
+		if wo.ctx.Err() != nil {
+			wo.closeDrops.Add(int64(events))
 			return
 		}
 		wo.logger.Warn("Event recorder HTTP output POST failed", "output", wo.name, "attempt", attempt+1)
@@ -419,8 +445,8 @@ func (wo *WebhookOutput) postWithRetry(data []byte) {
 			backoff := min(wo.retryBackoff<<attempt, wo.maxBackoff)
 			select {
 			case <-time.After(backoff):
-			case <-wo.cancel:
-				wo.logger.Warn("Event recorder webhook shutdown during retry backoff, dropping event", "output", wo.name)
+			case <-wo.ctx.Done():
+				wo.closeDrops.Add(int64(events))
 				return
 			}
 		}
@@ -429,7 +455,12 @@ func (wo *WebhookOutput) postWithRetry(data []byte) {
 }
 
 func (wo *WebhookOutput) post(data []byte) error {
-	resp, err := wo.client.Post(wo.url, "application/json", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(wo.ctx, http.MethodPost, wo.url, bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("event recorder %s POST failed: %w", wo.kind, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := wo.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("event recorder %s POST failed: %w", wo.kind, err)
 	}
@@ -445,9 +476,12 @@ func (wo *WebhookOutput) post(data []byte) error {
 }
 
 // Close signals all workers to stop, drains remaining events, and
-// waits.  If the drain takes longer than 30 seconds, remaining
-// retries are canceled.
+// waits.  If the drain takes longer than 30 seconds, requests in
+// flight are canceled and the remaining events are dropped and
+// counted in the output drops metric.  OAuth2 token requests made by
+// the HTTP client do not use the request context and are not canceled.
 func (wo *WebhookOutput) Close() error {
+	defer wo.stopRequests()
 	close(wo.done)
 	ch := make(chan struct{})
 	go func() {
@@ -456,9 +490,13 @@ func (wo *WebhookOutput) Close() error {
 	}()
 	select {
 	case <-ch:
-	case <-time.After(30 * time.Second):
-		close(wo.cancel)
+	case <-time.After(wo.closeTimeout):
+		wo.stopRequests()
 		wo.wg.Wait()
+	}
+	if n := wo.closeDrops.Load(); n > 0 {
+		wo.drops.Add(float64(n))
+		wo.logger.Warn("Event recorder HTTP output closed before its queue was drained, dropping events", "output", wo.name, "events", n)
 	}
 	return nil
 }

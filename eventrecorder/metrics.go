@@ -53,12 +53,14 @@ func newMetrics(r prometheus.Registerer) *metrics {
 	}, []string{"event_type"})
 
 	// outputDrops is incremented when an output's local delivery buffer
-	// is full and an event has to be dropped before reaching the wire.
+	// is full and an event has to be dropped before reaching the wire, and
+	// for the events a webhook output drops when it is closed before its
+	// queue is drained.
 	// Replaces the legacy alertmanager_event_webhook_drops_total metric
 	// and is shared by the webhook and kafka outputs.
 	outputDrops := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "alertmanager_event_output_drops_total",
-		Help: "The total number of events dropped by an output due to a full local buffer.",
+		Help: "The total number of events dropped by an output due to a full local buffer or because it was closed before delivering them.",
 	}, []string{"output"})
 
 	kafkaProduceErrors := prometheus.NewCounterVec(prometheus.CounterOpts{
