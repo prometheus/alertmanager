@@ -72,6 +72,49 @@ event_recorder:
 	require.Equal(t, "/etc/alertmanager/pipeline-token", auth.CredentialsFile)
 }
 
+func TestEmailTLSConfigRelativePaths(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Load(`
+global:
+  smtp_smarthost: localhost:25
+  smtp_from: alertmanager@example.com
+  smtp_tls_config:
+    ca_file: ca.pem
+    cert_file: cert.pem
+    key_file: key.pem
+route:
+  receiver: default
+receivers:
+- name: default
+  email_configs:
+  - to: inherited@example.com
+  - to: override@example.com
+    tls_config:
+      ca_file: ca2.pem
+      cert_file: cert2.pem
+      key_file: key2.pem
+`)
+	require.NoError(t, err)
+
+	resolveFilepaths("/etc/alertmanager", cfg)
+
+	require.Equal(t, "/etc/alertmanager/ca.pem", cfg.Global.SMTPTLSConfig.CAFile)
+	require.Equal(t, "/etc/alertmanager/cert.pem", cfg.Global.SMTPTLSConfig.CertFile)
+	require.Equal(t, "/etc/alertmanager/key.pem", cfg.Global.SMTPTLSConfig.KeyFile)
+
+	require.Len(t, cfg.Receivers[0].EmailConfigs, 2)
+	inherited := cfg.Receivers[0].EmailConfigs[0].TLSConfig
+	require.Equal(t, "/etc/alertmanager/ca.pem", inherited.CAFile)
+	require.Equal(t, "/etc/alertmanager/cert.pem", inherited.CertFile)
+	require.Equal(t, "/etc/alertmanager/key.pem", inherited.KeyFile)
+
+	override := cfg.Receivers[0].EmailConfigs[1].TLSConfig
+	require.Equal(t, "/etc/alertmanager/ca2.pem", override.CAFile)
+	require.Equal(t, "/etc/alertmanager/cert2.pem", override.CertFile)
+	require.Equal(t, "/etc/alertmanager/key2.pem", override.KeyFile)
+}
+
 func TestDefaultReceiverExists(t *testing.T) {
 	in := `
 route:

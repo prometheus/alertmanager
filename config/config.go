@@ -187,7 +187,11 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 	}
 
 	cfg.Global.HTTPConfig.SetDirectory(baseDir)
+	cfg.Global.SMTPTLSConfig.SetDirectory(baseDir)
 	for _, receiver := range cfg.Receivers {
+		for _, cfg := range receiver.EmailConfigs {
+			cfg.TLSConfig.SetDirectory(baseDir)
+		}
 		for _, cfg := range receiver.OpsGenieConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
