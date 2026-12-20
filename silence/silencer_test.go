@@ -268,3 +268,78 @@ func TestSilencerPostDeleteEvictsCache(t *testing.T) {
 		require.Positive(t, entry.count(), "unrelated PostGC should not evict other entries")
 	})
 }
+
+func TestSilencerMergeInPlaceUpdateInvalidatesNegativeCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nodeA, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+		nodeB, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Hour})
+		require.NoError(t, err)
+
+		t0 := nodeA.nowUTC()
+		sil := &pb.Silence{
+			MatcherSets: []*pb.MatcherSet{{
+				Matchers: []*pb.Matcher{{Name: "foo", Pattern: "bar"}},
+			}},
+			StartsAt: timestamppb.New(t0),
+			EndsAt:   timestamppb.New(t0.Add(10 * time.Second)),
+		}
+		require.NoError(t, nodeA.Set(t.Context(), sil))
+		initialID := sil.Id
+
+		b, err := nodeA.MarshalBinary()
+		require.NoError(t, err)
+		require.NoError(t, nodeB.Merge(b))
+
+		silencerB := NewSilencer(nodeB, promslog.NewNopLogger(), eventrecorder.NopRecorder())
+		lset := model.LabelSet{"foo": "bar"}
+		lbls := labelset.FromModel(lset)
+
+		m := marker.NewAlertMarker()
+		require.True(t, silencerB.Mutes(marker.WithContext(t.Context(), m), lbls))
+		checkMutes(t, m, lset, true)
+
+		// Extend the silence in-place on nodeA before its original EndsAt.
+		time.Sleep(9 * time.Second)
+		extended := cloneSilence(sil)
+		extended.EndsAt = timestamppb.New(t0.Add(time.Hour))
+		require.NoError(t, nodeA.Set(t.Context(), extended))
+		require.Equal(t, initialID, extended.Id)
+
+		updatedBytes, err := nodeA.MarshalBinary()
+		require.NoError(t, err)
+
+		// Advance past the original EndsAt before nodeB receives the gossip update.
+		// silencerB observes the expired silence and drops its ID at the current version.
+		time.Sleep(2 * time.Second)
+		m = marker.NewAlertMarker()
+		require.False(t, silencerB.Mutes(marker.WithContext(t.Context(), m), lbls))
+		checkMutes(t, m, lset, false)
+
+		// Merging the extended silence keeps the existing ID while updating EndsAt.
+		// silencerB must see the new version and resume muting the alert.
+		require.NoError(t, nodeB.Merge(updatedBytes))
+
+		m = marker.NewAlertMarker()
+		require.True(t, silencerB.Mutes(marker.WithContext(t.Context(), m), lbls), "expected extended merged silence to invalidate negative cache")
+		checkMutes(t, m, lset, true)
+		require.Equal(t, []string{initialID}, m.Status(lset.Fingerprint()).SilencedBy)
+
+		// In-place re-indexing must preserve a single index entry per silence ID
+		// across CountState, unfiltered Query, and post-expiry GC.
+		count, err := nodeB.CountState(t.Context(), SilenceStateActive)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+
+		all, _, err := nodeB.Query(t.Context())
+		require.NoError(t, err)
+		require.Len(t, all, 1)
+		require.Equal(t, initialID, all[0].Id)
+
+		time.Sleep(2 * time.Hour)
+		gcCount, err := nodeB.GC()
+		require.NoError(t, err)
+		require.Equal(t, 1, gcCount)
+		require.Empty(t, nodeB.vi)
+	})
+}
