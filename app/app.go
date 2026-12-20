@@ -339,14 +339,19 @@ func (a *App) setup() error {
 	silencer := silence.NewSilencer(silences, logger, eventRec)
 
 	// Peer state listeners have been registered, now we can join and get the initial state.
+	// Run Join in the background so unreachable initial peers do not delay opening the HTTP listener.
 	if peer != nil {
-		if err := peer.Join(opts.ReconnectInterval, opts.PeerReconnectTimeout); err != nil {
-			logger.Warn("unable to join gossip mesh", "err", err)
-		}
-		settleCtx, cancel := context.WithTimeout(context.Background(), opts.SettleTimeout)
-		settleCancel = cancel // observed by the teardown registered above.
-		go peer.Settle(settleCtx, opts.GossipInterval*10)
+		var settleParent context.Context
+		settleParent, settleCancel = context.WithCancel(context.Background())
 		eventRec.SetClusterPeer(peer)
+		go func() {
+			if err := peer.Join(opts.ReconnectInterval, opts.PeerReconnectTimeout); err != nil {
+				logger.Warn("unable to join gossip mesh", "err", err)
+			}
+			settleCtx, cancel := context.WithTimeout(settleParent, opts.SettleTimeout)
+			defer cancel()
+			peer.Settle(settleCtx, opts.GossipInterval*10)
+		}()
 	}
 
 	alerts, err := mem.NewAlerts(

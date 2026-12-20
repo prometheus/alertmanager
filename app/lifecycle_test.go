@@ -673,3 +673,44 @@ func freeLoopbackAddr(t *testing.T) string {
 	require.NoError(t, l.Close())
 	return addr
 }
+
+func TestApp_UnreachablePeerDoesNotDelayListener(t *testing.T) {
+	// Start a TCP peer that accepts the connection and stalls without responding
+	// so memberlist's initial Join blocks up to TCPTimeout.
+	peerLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = peerLn.Close() })
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := peerLn.Accept()
+		if err != nil {
+			return
+		}
+		accepted <- conn
+	}()
+
+	opts := testOptions(t)
+	opts.ClusterBindAddr = "127.0.0.1:0"
+	opts.Peers = []string{peerLn.Addr().String()}
+	opts.TCPTimeout = 30 * time.Second
+	opts.GossipInterval = 50 * time.Millisecond
+	opts.SettleTimeout = 200 * time.Millisecond
+
+	start := time.Now()
+	a, err := New(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.Stop(context.Background()) })
+
+	require.NoError(t, a.Start())
+	waitHealthy(t, a.Addr())
+	require.Less(t, time.Since(start), 5*time.Second, "HTTP listener should open before TCPTimeout")
+
+	// Unblock the stalled peer connection so Join finishes cleanly before Stop.
+	select {
+	case conn := <-accepted:
+		_ = conn.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected memberlist to dial the configured peer")
+	}
+}
