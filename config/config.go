@@ -15,14 +15,12 @@ package config
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/template"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -54,85 +52,6 @@ import (
 	"github.com/prometheus/alertmanager/timeinterval"
 	"github.com/prometheus/alertmanager/tracing"
 )
-
-// containsTemplating checks if the string contains template syntax.
-func containsTemplating(s string) (bool, error) {
-	if !strings.Contains(s, "{{") {
-		return false, nil
-	}
-	// If it contains template syntax, validate it's actually a valid templ.
-	_, err := template.New("").Parse(s)
-	if err != nil {
-		return true, err
-	}
-	return true, nil
-}
-
-// SecretTemplateURL is a Secret string that represents a URL which may contain
-// Go template syntax. Unlike SecretURL, it allows templated values and only
-// validates non-templated URLs at unmarshal time.
-type SecretTemplateURL commoncfg.Secret
-
-// MarshalYAML implements the yaml.Marshaler interface for SecretTemplateURL.
-func (s SecretTemplateURL) MarshalYAML() (any, error) {
-	if s != "" {
-		if commoncfg.MarshalSecretValue {
-			return string(s), nil
-		}
-		return amcommoncfg.SecretToken, nil
-	}
-	return nil, nil
-}
-
-// UnmarshalYAML implements the yaml.Unmarshaler interface for SecretTemplateURL.
-func (s *SecretTemplateURL) UnmarshalYAML(unmarshal func(any) error) error {
-	type plain commoncfg.Secret
-	if err := unmarshal((*plain)(s)); err != nil {
-		return err
-	}
-
-	urlStr := string(*s)
-
-	// Skip validation for empty strings or secret token
-	if urlStr == "" || urlStr == amcommoncfg.SecretToken {
-		return nil
-	}
-
-	// Check if the URL contains template syntax
-	isTemplated, err := containsTemplating(urlStr)
-	if err != nil {
-		return fmt.Errorf("invalid template syntax: %w", err)
-	}
-
-	// Only validate as URL if it's not templated
-	if !isTemplated {
-		if _, err := amcommoncfg.ParseURL(urlStr); err != nil {
-			return fmt.Errorf("invalid URL: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// MarshalJSON implements the json.Marshaler interface for SecretTemplateURL.
-func (s SecretTemplateURL) MarshalJSON() ([]byte, error) {
-	return commoncfg.Secret(s).MarshalJSON()
-}
-
-// UnmarshalJSON implements the json.Unmarshaler interface for SecretTemplateURL.
-func (s *SecretTemplateURL) UnmarshalJSON(data []byte) error {
-	if string(data) == amcommoncfg.SecretToken || string(data) == amcommoncfg.SecretTokenJSON {
-		*s = ""
-		return nil
-	}
-	// Just unmarshal as a string since Secret doesn't have UnmarshalJSON
-	var str string
-	if err := json.Unmarshal(data, &str); err != nil {
-		return err
-	}
-	*s = SecretTemplateURL(str)
-	return nil
-}
 
 // Load parses the YAML input s into a Config.
 func Load(s string) (*Config, error) {

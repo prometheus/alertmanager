@@ -236,18 +236,22 @@ func (t *Template) ExecuteTextString(text string, data any) (string, error) {
 	return t.execText(text, data, newRouteLabelResolver(data, t.execText))
 }
 
-func (t *Template) execText(text string, data any, r *routeLabelResolver) (string, error) {
+// ParseText parses text on a copy of t the way ExecuteTextString does.
+func (t *Template) ParseText(text string) (*tmpltext.Template, error) {
 	tmpl, err := t.text.Clone()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	return tmpl.New("").Option("missingkey=zero").Parse(text)
+}
 
-	funcs := tmpltext.FuncMap{"routeLabels": r.resolve}
-
-	tmpl, err = tmpl.New("").Option("missingkey=zero").Funcs(funcs).Parse(text)
+func (t *Template) execText(text string, data any, r *routeLabelResolver) (string, error) {
+	tmpl, err := t.ParseText(text)
 	if err != nil {
 		return "", err
 	}
+	// Execution looks functions up by name, so this replaces the parse-time placeholder.
+	tmpl.Funcs(tmpltext.FuncMap{"routeLabels": r.resolve})
 	var buf bytes.Buffer
 	err = tmpl.Execute(&buf, data)
 	return buf.String(), err
