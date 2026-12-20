@@ -982,7 +982,7 @@ func TestMutedGroupIsRecordedInNflog(t *testing.T) {
 			// same thing, so assert the call, not just its contents.
 			require.Equal(t, test.logged, logged, "notification log written")
 			if test.logged {
-				require.Equal(t, []uint64{hashAlert(alrt)}, muted)
+				require.Equal(t, []uint64{alrt.NotificationHash()}, muted)
 			}
 		})
 	}
@@ -1299,13 +1299,4 @@ func TestNflogStore_NoLeakBetweenNotificationSequences(t *testing.T) {
 	sessionData, found = storedData.GetStr("session_data")
 	require.True(t, found)
 	require.Equal(t, "session_2", sessionData)
-}
-
-func BenchmarkHashAlert(b *testing.B) {
-	alrt := alert.New(model.Alert{
-		Labels: model.LabelSet{"foo": "the_first_value", "bar": "the_second_value", "another": "value"},
-	}, time.Time{}, false)
-	for b.Loop() {
-		hashAlert(alrt)
-	}
 }

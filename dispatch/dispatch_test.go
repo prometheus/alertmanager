@@ -125,7 +125,8 @@ func TestAggrGroup(t *testing.T) {
 
 	removeEndsAt := func(as alert.AlertSlice) alert.AlertSlice {
 		for i, a := range as {
-			ac := *a
+			_ = a.NotificationHash()
+			ac := a.Clone()
 			ac.EndsAt = time.Time{}
 			as[i] = &ac
 		}
