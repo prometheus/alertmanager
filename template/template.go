@@ -30,6 +30,7 @@ import (
 	tmpltext "text/template"
 	"time"
 
+	"github.com/go-openapi/strfmt"
 	commonTemplates "github.com/prometheus/common/helpers/templates"
 	"github.com/prometheus/common/model"
 	"go.yaml.in/yaml/v2"
@@ -555,6 +556,30 @@ type Alert struct {
 	EndsAt       time.Time `json:"endsAt"`
 	GeneratorURL string    `json:"generatorURL"`
 	Fingerprint  string    `json:"fingerprint"`
+}
+
+// MarshalJSON implements json.Marshaler. It writes StartsAt and EndsAt in
+// the same format as the API, RFC 3339 with a fixed millisecond fraction.
+// Plain time.Time drops the fraction when it is zero, so the shape of a
+// timestamp would depend on its value (see RFC 3339 section 5.3).
+func (a Alert) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Status       string          `json:"status"`
+		Labels       KV              `json:"labels"`
+		Annotations  KV              `json:"annotations"`
+		StartsAt     strfmt.DateTime `json:"startsAt"`
+		EndsAt       strfmt.DateTime `json:"endsAt"`
+		GeneratorURL string          `json:"generatorURL"`
+		Fingerprint  string          `json:"fingerprint"`
+	}{
+		Status:       a.Status,
+		Labels:       a.Labels,
+		Annotations:  a.Annotations,
+		StartsAt:     strfmt.DateTime(a.StartsAt),
+		EndsAt:       strfmt.DateTime(a.EndsAt),
+		GeneratorURL: a.GeneratorURL,
+		Fingerprint:  a.Fingerprint,
+	})
 }
 
 // Alerts is a list of Alert objects.
