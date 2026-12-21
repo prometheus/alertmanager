@@ -38,6 +38,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1043,6 +1044,132 @@ func TestEmailImplicitTLS(t *testing.T) {
 			require.Equal(t, tt.expectImplicit, useImplicitTLS,
 				"Expected useImplicitTLS=%v for port=%s with forceImplicitTLS=%v",
 				tt.expectImplicit, tt.port, tt.forceImplicitTLS)
+		})
+	}
+}
+
+// recordingBackend accepts every message and records the DATA it receives.
+type recordingBackend struct {
+	mu       sync.Mutex
+	messages []string
+	logouts  chan struct{}
+}
+
+func (b *recordingBackend) NewSession(*smtp.Conn) (smtp.Session, error) {
+	return &recordingSession{backend: b}, nil
+}
+
+func (b *recordingBackend) received() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.messages...)
+}
+
+type recordingSession struct {
+	backend *recordingBackend
+}
+
+func (*recordingSession) Mail(string, *smtp.MailOptions) error { return nil }
+
+func (*recordingSession) Rcpt(string, *smtp.RcptOptions) error { return nil }
+
+func (s *recordingSession) Data(r io.Reader) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	s.backend.mu.Lock()
+	defer s.backend.mu.Unlock()
+	s.backend.messages = append(s.backend.messages, string(data))
+	return nil
+}
+
+func (*recordingSession) Reset() {}
+
+func (s *recordingSession) Logout() error {
+	s.backend.logouts <- struct{}{}
+	return nil
+}
+
+// TestEmailNotifyTemplateErrorSendsNoMessage checks that a template which
+// fails to execute does not leave a truncated or empty message at the server.
+func TestEmailNotifyTemplateErrorSendsNoMessage(t *testing.T) {
+	t.Parallel()
+
+	// Indexing past the alerts fails only when the template is executed.
+	const failingTemplate = `{{ (index .Alerts 99).Labels.foo }}`
+
+	for _, tc := range []struct {
+		name      string
+		configure func(*EmailConfig)
+		errMsg    string
+	}{
+		{
+			name:      "valid templates",
+			configure: func(*EmailConfig) {},
+		},
+		{
+			name:      "header template",
+			configure: func(c *EmailConfig) { c.Headers["Subject"] = failingTemplate },
+			errMsg:    `execute "Subject" header template`,
+		},
+		{
+			name:      "text template",
+			configure: func(c *EmailConfig) { c.Text = failingTemplate },
+			errMsg:    "execute text template",
+		},
+		{
+			name:      "html template",
+			configure: func(c *EmailConfig) { c.HTML = failingTemplate },
+			errMsg:    "execute html template",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			l, err := net.Listen("tcp", "localhost:0")
+			require.NoError(t, err)
+			backend := &recordingBackend{logouts: make(chan struct{}, 1)}
+			srv := smtp.NewServer(backend)
+			srv.ReadTimeout = 10 * time.Second
+			srv.WriteTimeout = 10 * time.Second
+			go func() {
+				_ = srv.Serve(l)
+			}()
+			t.Cleanup(func() { _ = srv.Close() })
+
+			addr := l.Addr().(*net.TCPAddr)
+			cfg := &EmailConfig{
+				Smarthost: amcommoncfg.HostPort{Host: addr.IP.String(), Port: strconv.Itoa(addr.Port)},
+				Hello:     "localhost",
+				Headers:   map[string]string{"Subject": "test"},
+				From:      "alertmanager@system",
+				To:        "sre@company",
+				Text:      "text body",
+				HTML:      "<p>html body</p>",
+			}
+			tc.configure(cfg)
+			tmpl, firingAlert, err := prepare(cfg)
+			require.NoError(t, err)
+
+			verdict := New(cfg, tmpl, promslog.NewNopLogger()).Notify(context.Background(), firingAlert)
+
+			// The session ends once the notifier has quit, so every DATA
+			// it sent has been recorded by then.
+			select {
+			case <-backend.logouts:
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "SMTP session did not end")
+			}
+
+			if tc.errMsg == "" {
+				require.NoError(t, verdict.Err())
+				require.Len(t, backend.received(), 1)
+				return
+			}
+			require.ErrorContains(t, verdict.Err(), tc.errMsg)
+			require.False(t, verdict.ShouldRetry())
+			require.Empty(t, backend.received(), "no message should reach the server after a template error")
 		})
 	}
 }
