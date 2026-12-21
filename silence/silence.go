@@ -16,12 +16,11 @@
 package silence
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +34,7 @@ import (
 
 	"github.com/prometheus/alertmanager/eventrecorder"
 	pb "github.com/prometheus/alertmanager/silence/silencepb"
+	"github.com/prometheus/alertmanager/statestore"
 	"github.com/prometheus/alertmanager/tracing"
 )
 
@@ -53,6 +53,7 @@ type Silences struct {
 	retention time.Duration
 	limits    Limits
 	logging   bool
+	store     statestore.Store
 
 	mtx       sync.RWMutex
 	st        state
@@ -76,10 +77,10 @@ type Limits struct {
 // Options exposes configuration options for creating a new Silences object.
 // Its zero value is a safe default.
 type Options struct {
-	// A snapshot file or reader from which the initial state is loaded.
-	// None or only one of them must be set.
-	SnapshotFile   string
-	SnapshotReader io.Reader
+	// Store keeps the snapshots of the silences. New loads the last
+	// snapshot from it, and Maintenance saves new ones to it. If it is nil,
+	// the silences are kept in memory only.
+	Store statestore.Store
 
 	// Retention time for newly created Silences. Silences may be
 	// garbage collected after the given duration after they ended.
@@ -96,19 +97,10 @@ type Options struct {
 	EventRecorder eventrecorder.Recorder
 }
 
-func (o *Options) validate() error {
-	if o.SnapshotFile != "" && o.SnapshotReader != nil {
-		return errors.New("only one of SnapshotFile and SnapshotReader must be set")
-	}
-	return nil
-}
-
 // New returns a new Silences object with the given configuration.
+// If a store is set, the last snapshot is loaded from it. New takes no
+// context, so it passes context.Background() to Store.Load.
 func New(o Options) (*Silences, error) {
-	if err := o.validate(); err != nil {
-		return nil, err
-	}
-
 	s := &Silences{
 		mi:        make(matcherIndex, 512),
 		vi:        make(versionIndex, 0, 512),
@@ -116,6 +108,7 @@ func New(o Options) (*Silences, error) {
 		retention: o.Retention,
 		limits:    o.Limits,
 		logging:   o.Logging,
+		store:     o.Store,
 		broadcast: func([]byte) {},
 		st:        state{},
 		recorder:  o.EventRecorder,
@@ -129,20 +122,14 @@ func New(o Options) (*Silences, error) {
 		s.logger = o.Logger
 	}
 
-	if o.SnapshotFile != "" {
-		if r, err := os.Open(o.SnapshotFile); err != nil {
-			if !os.IsNotExist(err) {
-				return nil, err
-			}
-			s.logger.Debug("silences snapshot file doesn't exist", "err", err)
-		} else {
-			o.SnapshotReader = r
-			defer r.Close()
+	if o.Store != nil {
+		b, err := o.Store.Load(context.Background(), statestore.Silences)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	if o.SnapshotReader != nil {
-		if err := s.loadSnapshot(o.SnapshotReader); err != nil {
+		if len(b) == 0 {
+			s.logger.Debug("no silences snapshot found")
+		} else if err := s.loadSnapshot(bytes.NewReader(b)); err != nil {
 			return s, err
 		}
 	}

@@ -24,7 +24,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +42,7 @@ import (
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/provider/mem"
 	"github.com/prometheus/alertmanager/silence"
+	"github.com/prometheus/alertmanager/statestore"
 	"github.com/prometheus/alertmanager/tracing"
 	"github.com/prometheus/alertmanager/ui"
 )
@@ -278,11 +278,15 @@ func (a *App) setup() error {
 		return nil
 	})
 
+	stateStore := opts.StateStore
+	if stateStore == nil {
+		stateStore = statestore.NewFileStore(opts.DataDir)
+	}
 	notificationLogOpts := nflog.Options{
-		SnapshotFile: filepath.Join(opts.DataDir, "nflog"),
-		Retention:    opts.Retention,
-		Logger:       logger.With("component", "nflog"),
-		Metrics:      reg,
+		Store:     stateStore,
+		Retention: opts.Retention,
+		Logger:    logger.With("component", "nflog"),
+		Metrics:   reg,
 	}
 	notificationLog, err := nflog.New(notificationLogOpts)
 	if err != nil {
@@ -293,8 +297,10 @@ func (a *App) setup() error {
 		notificationLog.SetBroadcast(c.Broadcast)
 	}
 
+	// Saves to the state store get saveCtx.
+	saveCtx, cancelSave := context.WithCancel(context.Background())
 	wg.Go(func() {
-		notificationLog.Maintenance(opts.MaintenanceInterval, filepath.Join(opts.DataDir, "nflog"), stopc, nil)
+		notificationLog.Maintenance(saveCtx, opts.MaintenanceInterval, stopc)
 	})
 
 	// Register the maintenance teardown as soon as the first maintenance
@@ -304,15 +310,20 @@ func (a *App) setup() error {
 	// recorded. close(stopc) stops every maintenance goroutine and
 	// wg.Wait blocks until they have all exited; both the nflog and
 	// (subsequently started) silence maintenance goroutines are covered.
+	// Each of them takes a final snapshot on exit; saveCtx is cancelled
+	// if the state store does not save them within stateSaveTimeout.
 	a.onStop("maintenance", func() error {
 		close(stopc)
+		timer := time.AfterFunc(stateSaveTimeout, cancelSave)
 		wg.Wait()
+		timer.Stop()
+		cancelSave()
 		return nil
 	})
 
 	silenceOpts := silence.Options{
-		SnapshotFile: filepath.Join(opts.DataDir, "silences"),
-		Retention:    opts.Retention,
+		Store:     stateStore,
+		Retention: opts.Retention,
 		Limits: silence.Limits{
 			MaxSilences:         func() int { return opts.MaxSilences },
 			MaxSilenceSizeBytes: func() int { return opts.MaxSilenceSizeBytes },
@@ -333,7 +344,7 @@ func (a *App) setup() error {
 
 	// Start providers before the router potentially sends updates.
 	wg.Go(func() {
-		silences.Maintenance(opts.MaintenanceInterval, filepath.Join(opts.DataDir, "silences"), stopc, nil)
+		silences.Maintenance(saveCtx, opts.MaintenanceInterval, stopc)
 	})
 
 	silencer := silence.NewSilencer(silences, logger, eventRec)
