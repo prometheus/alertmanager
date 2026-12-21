@@ -15,6 +15,10 @@ package cluster
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -436,5 +440,313 @@ func testPeerNames(t *testing.T, name1, name2 string) {
 		require.Eventually(t, func() bool { return p1.ClusterSize() == 2 }, 5*time.Second, time.Second)
 		require.Eventually(t, func() bool { return p2.ClusterSize() == 2 }, 5*time.Second, time.Second)
 		require.NotEqual(t, p1.Name(), p2.Name(), "peers should have different names")
+	}
+}
+
+// recordingState is a State that serializes to a fixed payload and records the
+// payloads merged into it.
+type recordingState struct {
+	payload []byte
+
+	mtx    sync.Mutex
+	merged []string
+}
+
+func (s *recordingState) MarshalBinary() ([]byte, error) { return s.payload, nil }
+
+func (s *recordingState) Merge(b []byte) error {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	s.merged = append(s.merged, string(b))
+	return nil
+}
+
+func (s *recordingState) Merged() []string {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	return slices.Clone(s.merged)
+}
+
+// newJoinTestPeer creates a peer on 127.0.0.1 with the given initial peers and
+// a "test" state that serializes to payload. The peer leaves and shuts down
+// when the test ends.
+func newJoinTestPeer(t *testing.T, knownPeers []string, tcpTimeout time.Duration, payload string) (*Peer, *recordingState) {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	p, err := Create(
+		promslog.NewNopLogger(),
+		reg,
+		"127.0.0.1:0",
+		"",
+		knownPeers,
+		true,
+		DefaultPushPullInterval,
+		DefaultGossipInterval,
+		tcpTimeout,
+		DefaultResolvePeersTimeout,
+		DefaultProbeTimeout,
+		DefaultProbeInterval,
+		nil,
+		false,
+		"",
+		"",
+	)
+	require.NoError(t, err)
+	s := &recordingState{payload: []byte(payload)}
+	p.AddState("test", s, reg)
+	t.Cleanup(func() {
+		p.Leave(0)
+		p.mlist.Shutdown()
+	})
+	return p, s
+}
+
+// blackhole accepts TCP connections and never writes to them. A memberlist
+// push/pull to it blocks until the TCP timeout or until the test closes the
+// connection, the same way as a push/pull to a host that stopped answering.
+type blackhole struct {
+	addr     string
+	accepted chan net.Conn
+}
+
+func newBlackhole(t *testing.T) *blackhole {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	b := &blackhole{addr: ln.Addr().String(), accepted: make(chan net.Conn, 16)}
+	done := make(chan struct{})
+	var conns []net.Conn
+	var mtx sync.Mutex
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mtx.Lock()
+			conns = append(conns, c)
+			mtx.Unlock()
+			select {
+			case b.accepted <- c:
+			case <-done:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		ln.Close()
+		mtx.Lock()
+		defer mtx.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	return b
+}
+
+// waitConn returns the next connection accepted by the blackhole.
+func (b *blackhole) waitConn(t *testing.T, timeout time.Duration) net.Conn {
+	t.Helper()
+	select {
+	case c := <-b.accepted:
+		return c
+	case <-time.After(timeout):
+		require.FailNow(t, "no connection to the unreachable peer", "addr %s, waited %s", b.addr, timeout)
+		return nil
+	}
+}
+
+// refusedAddr returns a local address where nothing listens.
+func refusedAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
+}
+
+// joinAsync runs p.Join in a goroutine and returns a channel that receives
+// its result.
+func joinAsync(p *Peer) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- p.Join(0, 0) }()
+	return done
+}
+
+// joinTestTCPTimeout is longer than any wait in the tests below, so a
+// push/pull to a blackhole only ends when the test closes the connection.
+const joinTestTCPTimeout = time.Minute
+
+// TestJoinUnreachablePeersConcurrently checks that Join contacts all initial
+// peers at the same time instead of waiting for one unreachable peer before
+// contacting the next one.
+func TestJoinUnreachablePeersConcurrently(t *testing.T) {
+	t.Parallel()
+
+	holes := []*blackhole{newBlackhole(t), newBlackhole(t), newBlackhole(t)}
+	addrs := make([]string, 0, len(holes))
+	for _, b := range holes {
+		addrs = append(addrs, b.addr)
+	}
+	p, _ := newJoinTestPeer(t, addrs, joinTestTCPTimeout, "")
+
+	done := joinAsync(p)
+
+	// All unreachable peers are contacted while none of them has answered.
+	conns := make([]net.Conn, 0, len(holes))
+	for _, b := range holes {
+		conns = append(conns, b.waitConn(t, 10*time.Second))
+	}
+	select {
+	case err := <-done:
+		require.FailNow(t, "Join returned before the unreachable peers failed", "err: %v", err)
+	default:
+	}
+
+	for _, c := range conns {
+		require.NoError(t, c.Close())
+	}
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		for _, addr := range addrs {
+			require.ErrorContains(t, err, "failed to join "+addr)
+		}
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "Join did not return after the unreachable peers failed")
+	}
+	require.Equal(t, 1, p.ClusterSize())
+}
+
+// TestJoinReachablePeerNotDelayedByUnreachable checks that the state of a
+// reachable peer is merged while an unreachable peer is still being contacted,
+// whatever their order, and that Join still waits for the unreachable peer.
+func TestJoinReachablePeerNotDelayedByUnreachable(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		liveFirst bool
+	}{
+		{name: "live peer first", liveFirst: true},
+		{name: "unreachable peer first", liveFirst: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			live, _ := newJoinTestPeer(t, nil, joinTestTCPTimeout, "live")
+			require.NoError(t, live.Join(0, 0))
+			hole := newBlackhole(t)
+
+			addrs := []string{hole.addr, live.Self().Address()}
+			if tc.liveFirst {
+				addrs = []string{live.Self().Address(), hole.addr}
+			}
+			p, s := newJoinTestPeer(t, addrs, joinTestTCPTimeout, "joining")
+
+			done := joinAsync(p)
+
+			conn := hole.waitConn(t, 10*time.Second)
+			require.Eventually(t, func() bool {
+				return slices.Contains(s.Merged(), "live")
+			}, 10*time.Second, 10*time.Millisecond, "state of the live peer was not merged")
+
+			// Join waits for every initial peer, as before.
+			select {
+			case err := <-done:
+				require.FailNow(t, "Join returned before the unreachable peer failed", "err: %v", err)
+			default:
+			}
+
+			require.NoError(t, conn.Close())
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "Join did not return after the unreachable peer failed")
+			}
+			require.Equal(t, 2, p.ClusterSize())
+		})
+	}
+}
+
+// TestJoinMergesStateOfAllPeers checks that Join returns only after the state
+// of every reachable peer has been merged.
+func TestJoinMergesStateOfAllPeers(t *testing.T) {
+	t.Parallel()
+
+	const nPeers = 5
+	var (
+		addrs []string
+		want  []string
+	)
+	for i := range nPeers {
+		payload := fmt.Sprintf("peer-%d", i)
+		live, _ := newJoinTestPeer(t, nil, DefaultTCPTimeout, payload)
+		require.NoError(t, live.Join(0, 0))
+		addrs = append(addrs, live.Self().Address())
+		want = append(want, payload)
+	}
+	p, s := newJoinTestPeer(t, addrs, DefaultTCPTimeout, "joining")
+
+	require.NoError(t, p.Join(0, 0))
+	require.Subset(t, s.Merged(), want)
+	require.Equal(t, nPeers+1, p.ClusterSize())
+}
+
+// TestJoinPeersResultMatchesMemberlist checks that joinPeers returns the same
+// count and error as memberlist.Join for the same addresses.
+func TestJoinPeersResultMatchesMemberlist(t *testing.T) {
+	t.Parallel()
+
+	live1, _ := newJoinTestPeer(t, nil, DefaultTCPTimeout, "live1")
+	require.NoError(t, live1.Join(0, 0))
+	live2, _ := newJoinTestPeer(t, nil, DefaultTCPTimeout, "live2")
+	require.NoError(t, live2.Join(0, 0))
+	l1, l2 := live1.Self().Address(), live2.Self().Address()
+	r1, r2 := refusedAddr(t), refusedAddr(t)
+	const invalid = "127.0.0.1:notaport"
+
+	for _, tc := range []struct {
+		name   string
+		addrs  []string
+		wantN  int
+		wantOK bool
+	}{
+		{name: "no peers", addrs: nil, wantN: 0, wantOK: true},
+		{name: "one refused", addrs: []string{r1}, wantN: 0},
+		{name: "refused and invalid", addrs: []string{r1, invalid, r2}, wantN: 0},
+		{name: "refused then live", addrs: []string{r1, l1}, wantN: 1, wantOK: true},
+		{name: "live then refused", addrs: []string{l1, r1}, wantN: 1, wantOK: true},
+		{name: "two live", addrs: []string{l1, l2}, wantN: 2, wantOK: true},
+		{name: "same live twice", addrs: []string{l1, l1}, wantN: 2, wantOK: true},
+		{name: "own address", addrs: []string{"self"}, wantN: 1, wantOK: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p, _ := newJoinTestPeer(t, nil, DefaultTCPTimeout, "joining")
+			addrs := slices.Clone(tc.addrs)
+			for i, a := range addrs {
+				if a == "self" {
+					addrs[i] = p.Self().Address()
+				}
+			}
+
+			gotN, gotErr := p.joinPeers(addrs)
+			wantN, wantErr := p.mlist.Join(addrs)
+
+			require.Equal(t, tc.wantN, wantN, "memberlist.Join count")
+			require.Equal(t, wantN, gotN)
+			if tc.wantOK {
+				require.NoError(t, wantErr)
+				require.NoError(t, gotErr)
+				return
+			}
+			require.Error(t, wantErr)
+			require.EqualError(t, gotErr, wantErr.Error())
+		})
 	}
 }
