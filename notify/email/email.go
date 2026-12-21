@@ -25,6 +25,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -46,6 +47,18 @@ type Email struct {
 	tmpl     *template.Template
 	logger   *slog.Logger
 	hostname string
+
+	// oauth2Sem serializes token requests and guards the fields below. It is
+	// a channel so that waiters can give up when their context ends.
+	oauth2Once    sync.Once
+	oauth2Sem     chan struct{}
+	oauth2RT      http.RoundTripper
+	oauth2Capture *tokenCapture
+	// oauth2Timeout is fixed at construction. oauth2Ctx is the context of the
+	// token request in flight, set while oauth2Sem is held.
+	oauth2Timeout time.Duration
+	oauth2CtxMu   sync.Mutex
+	oauth2Ctx     context.Context
 }
 
 // New returns a new Email notifier.
@@ -65,11 +78,11 @@ func New(c *EmailConfig, t *template.Template, l *slog.Logger) *Email {
 	if err != nil {
 		h = "localhost.localdomain"
 	}
-	return &Email{conf: c, tmpl: t, logger: l, hostname: h}
+	return &Email{conf: c, tmpl: t, logger: l, hostname: h, oauth2Timeout: defaultOAuth2TokenTimeout}
 }
 
 // auth resolves a string of authentication mechanisms.
-func (n *Email) auth(mechs string) (smtp.Auth, error) {
+func (n *Email) auth(ctx context.Context, mechs string) (smtp.Auth, error) {
 	username := n.conf.AuthUsername
 
 	// If no username is set, keep going without authentication.
@@ -114,6 +127,17 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 				continue
 			}
 			return LoginAuth(username, password), nil
+		case "XOAUTH2":
+			if !n.conf.UsesXOAuth2() {
+				errs = errors.Join(errs, errors.New("missing token or oauth2 configuration for XOAUTH2 auth mechanism"))
+				continue
+			}
+			token, tokenErr := n.getAuthToken(ctx)
+			if tokenErr != nil {
+				errs = errors.Join(errs, tokenErr)
+				continue
+			}
+			return newXOAuth2Auth(username, token), nil
 		default:
 			errs = errors.Join(errs, errors.New("unknown auth mechanism: "+mech))
 		}
@@ -200,7 +224,7 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 	}
 
 	if ok, mech := c.Extension("AUTH"); ok {
-		auth, err := n.auth(mech)
+		auth, err := n.auth(ctx, mech)
 		if err != nil {
 			return notify.Retry(0, fmt.Errorf("find auth mechanism: %w", err), notify.DefaultReason)
 		}
@@ -406,6 +430,184 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 		}
 	}
 	return nil, nil
+}
+
+type xoauth2Auth struct {
+	username, token string
+}
+
+// newXOAuth2Auth returns an smtp.Auth implementing the XOAUTH2 SASL mechanism
+// with the given user name and OAuth 2.0 access token.
+func newXOAuth2Auth(username, token string) smtp.Auth {
+	return &xoauth2Auth{username, token}
+}
+
+// Start refuses to send the bearer token over an unencrypted connection to a
+// remote host, like smtp.PlainAuth does for passwords.
+func (a *xoauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && !isLocalhost(server.Name) {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	return "XOAUTH2", []byte("user=" + a.username + "\x01auth=Bearer " + a.token + "\x01\x01"), nil
+}
+
+// Next answers the error challenge a server sends when it rejects the token.
+// The mechanism requires an empty response, after which the server fails the
+// authentication with its final status line.
+func (a *xoauth2Auth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if more {
+		return []byte{}, nil
+	}
+	return nil, nil
+}
+
+func isLocalhost(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
+}
+
+// tokenCapture is an http.RoundTripper that never contacts a server. It
+// records the Authorization header set by the OAuth 2.0 round tripper wrapped
+// around it. The common package does not expose the token itself, so the token
+// is read back from the "Bearer <token>" header that the round tripper sets
+// after fetching or reusing a cached token.
+type tokenCapture struct {
+	authorization string
+}
+
+func (t *tokenCapture) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.authorization = req.Header.Get("Authorization")
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+// getAuthToken returns the access token for XOAUTH2, either the configured
+// static token or one obtained (and cached until expiry) from the OAuth 2.0
+// token endpoint.
+func (n *Email) getAuthToken(ctx context.Context) (string, error) {
+	if len(n.conf.AuthTokenFile) > 0 {
+		content, err := os.ReadFile(n.conf.AuthTokenFile)
+		if err != nil {
+			return "", fmt.Errorf("could not read %s: %w", n.conf.AuthTokenFile, err)
+		}
+		return strings.TrimSpace(string(content)), nil
+	}
+	if len(n.conf.AuthToken) > 0 {
+		return string(n.conf.AuthToken), nil
+	}
+	if n.conf.OAuth2 == nil {
+		return "", errors.New("missing token for XOAUTH2 auth mechanism")
+	}
+
+	return n.fetchOAuth2Token(ctx)
+}
+
+// defaultOAuth2TokenTimeout bounds how long a notification waits for the token
+// endpoint, including the time spent queued behind another request. It also
+// bounds the token request itself, see oauth2DialContext. Each notifier keeps
+// its own copy so that tests can shorten it without touching shared state.
+const defaultOAuth2TokenTimeout = 30 * time.Second
+
+// oauth2DialContext dials a fresh connection for the token request. The token
+// source of the OAuth2 round tripper runs on a background context with an HTTP
+// client that has no timeout, so a token endpoint that stalls would otherwise
+// keep the request, and the semaphore slot held for it, forever. The dial and
+// the connection are therefore bound by oauth2Timeout and are aborted when the
+// context of the token request in flight ends. It is used together with
+// WithKeepAlivesDisabled so every token request gets its own connection and
+// with it its own deadline.
+func (n *Email) oauth2DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	n.oauth2CtxMu.Lock()
+	reqCtx := n.oauth2Ctx
+	n.oauth2CtxMu.Unlock()
+	dialCtx, cancel := context.WithTimeout(ctx, n.oauth2Timeout)
+	defer cancel()
+	if reqCtx != nil {
+		stop := context.AfterFunc(reqCtx, cancel)
+		defer stop()
+	}
+
+	var d net.Dialer
+	conn, err := d.DialContext(dialCtx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(n.oauth2Timeout)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if reqCtx != nil {
+		// Unblock reads and writes when the token request is abandoned.
+		context.AfterFunc(reqCtx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	}
+	return conn, nil
+}
+
+// fetchOAuth2Token gets an access token from the cache or the token endpoint.
+// The token source of the OAuth2 round tripper runs on its own context, so
+// the fetch happens in a goroutine and the caller stops waiting as soon as its
+// context ends or the timeout passes.
+func (n *Email) fetchOAuth2Token(ctx context.Context) (string, error) {
+	n.oauth2Once.Do(func() { n.oauth2Sem = make(chan struct{}, 1) })
+
+	ctx, cancel := context.WithTimeout(ctx, n.oauth2Timeout)
+	defer cancel()
+
+	select {
+	case n.oauth2Sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("wait for oauth2 token request: %w", ctx.Err())
+	}
+
+	type result struct {
+		token string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-n.oauth2Sem }()
+		token, err := n.requestOAuth2Token(ctx)
+		done <- result{token, err}
+	}()
+
+	select {
+	case r := <-done:
+		return r.token, r.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("fetch oauth2 token: %w", ctx.Err())
+	}
+}
+
+// requestOAuth2Token must be called with oauth2Sem held.
+func (n *Email) requestOAuth2Token(ctx context.Context) (string, error) {
+	if n.oauth2RT == nil {
+		var secret commoncfg.SecretReader = commoncfg.NewInlineSecret(string(n.conf.OAuth2.ClientSecret))
+		if n.conf.OAuth2.ClientSecretFile != "" {
+			secret = commoncfg.NewFileSecret(n.conf.OAuth2.ClientSecretFile)
+		}
+		n.oauth2Capture = &tokenCapture{}
+		n.oauth2RT = commoncfg.NewOAuth2RoundTripper(secret, n.conf.OAuth2, n.oauth2Capture,
+			commoncfg.WithKeepAlivesDisabled(),
+			commoncfg.WithDialContextFunc(n.oauth2DialContext),
+		)
+	}
+
+	n.oauth2CtxMu.Lock()
+	n.oauth2Ctx = ctx
+	n.oauth2CtxMu.Unlock()
+
+	// The request is never sent. The round tripper adds the (cached or
+	// freshly fetched) access token and hands it to the capturing transport.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.conf.OAuth2.TokenURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("oauth2 token request: %w", err)
+	}
+	if _, err := n.oauth2RT.RoundTrip(req); err != nil {
+		return "", fmt.Errorf("fetch oauth2 token: %w", err)
+	}
+	_, token, ok := strings.Cut(n.oauth2Capture.authorization, " ")
+	if !ok || token == "" {
+		return "", errors.New("oauth2 token endpoint returned no access token")
+	}
+	return token, nil
 }
 
 func (n *Email) getPassword() (string, error) {
