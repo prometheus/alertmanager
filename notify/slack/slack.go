@@ -55,7 +55,6 @@ func New(c *SlackConfig, t *template.Template, l *slog.Logger, httpOpts ...commo
 
 // Notify implements the Notifier interface.
 func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVerdict {
-	var err error
 	key, err := notify.ExtractGroupKey(ctx)
 	if err != nil {
 		return notify.Unrecoverable(err, notify.DefaultReason)
@@ -64,8 +63,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	logger.Debug("extracted group key")
 
 	var (
+		tmplErr  error
 		data     = notify.GetTemplateData(ctx, n.tmpl, as, logger)
-		tmplText = notify.TmplText(n.tmpl, data, &err)
+		tmplText = notify.TmplText(n.tmpl, data, &tmplErr)
 	)
 	var markdownIn []string
 
@@ -76,7 +76,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 
 	title, truncated := notify.TruncateInRunes(tmplText(n.conf.Title), maxTitleLenRunes)
-	if truncated {
+	if tmplErr == nil && truncated {
 		logger.Warn("Truncated title", "max_runes", maxTitleLenRunes)
 	}
 	att := &attachment{
@@ -142,6 +142,18 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		att.Actions = actions
 	}
 
+	msg := message{
+		Username:    tmplText(n.conf.Username),
+		IconEmoji:   tmplText(n.conf.IconEmoji),
+		IconURL:     tmplText(n.conf.IconURL),
+		LinkNames:   n.conf.LinkNames,
+		Text:        tmplText(n.conf.MessageText),
+		Attachments: []attachment{*att},
+	}
+	if tmplErr != nil {
+		return notify.Unrecoverable(fmt.Errorf("templating error: %w", tmplErr), notify.TemplateErrorReason)
+	}
+
 	var u string
 	if n.conf.APIURL != nil {
 		u = n.conf.APIURL.String()
@@ -157,15 +169,6 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		postCtx, cancel := context.WithTimeoutCause(ctx, n.conf.Timeout, fmt.Errorf("configured slack timeout reached (%s)", n.conf.Timeout))
 		defer cancel()
 		ctx = postCtx
-	}
-
-	msg := message{
-		Username:    tmplText(n.conf.Username),
-		IconEmoji:   tmplText(n.conf.IconEmoji),
-		IconURL:     tmplText(n.conf.IconURL),
-		LinkNames:   n.conf.LinkNames,
-		Text:        tmplText(n.conf.MessageText),
-		Attachments: []attachment{*att},
 	}
 
 	// If a notification for this alert group has already been sent, `update_message`
@@ -187,7 +190,11 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 
 	if threadTs == "" || channelId == "" {
-		return n.postRequest(ctx, u, &request{message: msg, Channel: tmplText(n.conf.Channel)}, store)
+		channel := tmplText(n.conf.Channel)
+		if tmplErr != nil {
+			return notify.Unrecoverable(fmt.Errorf("templating error: %w", tmplErr), notify.TemplateErrorReason)
+		}
+		return n.postRequest(ctx, u, &request{message: msg, Channel: channel}, store)
 	}
 
 	// Requests targeting the initial message get no store, so its identifiers are never overwritten.
