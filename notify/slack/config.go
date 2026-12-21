@@ -207,6 +207,9 @@ func (c *SlackConfig) Validate() error {
 		return errors.New("at most one of api_url/api_url_file & app_token/app_token_file must be configured")
 	}
 
+	if c.Timeout < 0 {
+		return errors.New("timeout must not be negative in slack config")
+	}
 	if err := ValidateUpdateMessageAPIURL(c.UpdateMessage, c.APIURL, c.APIURLFile); err != nil {
 		return err
 	}

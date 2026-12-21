@@ -73,6 +73,9 @@ func (c *TelegramConfig) Validate() error {
 	if c.ChatID != 0 && c.ChatIDFile != "" {
 		return errors.New("at most one of chat_id & chat_id_file must be configured")
 	}
+	if c.Timeout < 0 {
+		return errors.New("timeout must not be negative in telegram config")
+	}
 	if c.ParseMode != "" &&
 		c.ParseMode != "Markdown" &&
 		c.ParseMode != "MarkdownV2" &&
