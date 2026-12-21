@@ -227,7 +227,7 @@ type InhibitRule struct {
 	// alerts in order for the inhibition to take effect, sorted.
 	Equal []model.LabelName
 
-	// Cache of alerts matching source labels.
+	// Source alert cache; its index also knows the equal pairs.
 	cache *cache
 	// Snapshot of the rule for the event recorder.
 	event []eventrecorder.InhibitRule
@@ -294,15 +294,14 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 		SourceMatchers: sourcem,
 		TargetMatchers: targetm,
 		Equal:          equal,
-		cache:          newCache(equal),
+		cache:          newCache(equal, cr.EqualPairs),
 		event:          []eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(cr.Name, sourcem, targetm, equal)},
 	}
 }
 
-// hasEqual checks whether the source cache contains alerts matching the equal
-// labels for the given label set. If so, the fingerprint of one of those alerts
-// is returned. If excludeTwoSidedMatch is true, alerts that match both the
-// source and the target side of the rule are disregarded.
+// hasEqual finds a cached source alert matching all constraints (equal
+// labels and pairs); with excludeTwoSidedMatch, two-sided matches are
+// skipped.
 func (r *InhibitRule) hasEqual(lset model.LabelSet, excludeTwoSidedMatch bool, now time.Time) (model.Fingerprint, bool) {
 	return r.cache.find(lset, now, func(a *alert.Alert) bool {
 		return !excludeTwoSidedMatch || !r.TargetMatchers.Matches(a.Labels)
