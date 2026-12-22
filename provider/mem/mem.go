@@ -109,8 +109,10 @@ type Alerts struct {
 
 	alerts *store.Alerts
 
-	listeners map[int]listeningAlerts
-	next      int
+	listeners        map[int]listeningAlerts
+	next             int
+	fanoutActive     bool
+	retiredListeners []listeningAlerts
 
 	ingestQueueCapacity int
 	maxIngestBatchSize  int
@@ -122,7 +124,6 @@ type Alerts struct {
 	pendingSigAlerts    int
 	spaceCh             chan struct{}
 	workerWake          chan struct{}
-	coalesceBuf         []ingestRequest
 	notifyBuf           []pendingNotification
 	listenersBuf        []listeningAlerts
 	writesBuf           []int
@@ -327,18 +328,27 @@ func (a *Alerts) gcAlerts() []*alert.Alert {
 }
 
 func (a *Alerts) gcListeners() {
-	a.mtx.Lock()
-	defer a.mtx.Unlock()
+	var toClose []listeningAlerts
 
+	a.mtx.Lock()
 	for i, l := range a.listeners {
 		select {
 		case <-l.done:
 			delete(a.listeners, i)
-			for _, ch := range l.alerts {
-				close(ch)
+			if a.fanoutActive {
+				a.retiredListeners = append(a.retiredListeners, l)
+			} else {
+				toClose = append(toClose, l)
 			}
 		default:
 			// listener is not closed yet, hence proceed.
+		}
+	}
+	a.mtx.Unlock()
+
+	for _, l := range toClose {
+		for _, ch := range l.alerts {
+			close(ch)
 		}
 	}
 }
@@ -476,7 +486,7 @@ func (a *Alerts) Put(ctx context.Context, alerts ...*alert.Alert) error {
 			}
 			a.pending = append(a.pending, ingestRequest{
 				ctx:        ctx,
-				alerts:     alerts,
+				alerts:     slices.Clone(alerts),
 				enqueuedAt: enqueuedAt,
 				batch:      sig,
 			})
@@ -536,62 +546,19 @@ func (a *Alerts) putDirect(ctx context.Context, alerts []*alert.Alert) error {
 		return ErrClosed
 	}
 
-	// Opportunistically coalesce queued requests while CPU caches are warm.
-	// Reset queueActive before closing sig.done so woken callers do not bounce
-	// back into the queue on an idle transition.
-	if a.maxIngestBatchWait == 0 {
-		a.queueMu.Lock()
-		if len(a.pending) == 0 {
-			a.queueActive = false
-			a.queueMu.Unlock()
-			return nil
-		}
-		var sig *ingestBatchSignal
-		a.coalesceBuf, sig, _ = a.takePendingWithLimitLocked(a.coalesceBuf[:0])
-		if a.spaceCh != nil {
-			close(a.spaceCh)
-			a.spaceCh = nil
-		}
-		a.queueMu.Unlock()
-
-		aborted := a.applyBatch(a.ctx, a.coalesceBuf, false)
-		clear(a.coalesceBuf)
-		if aborted {
-			sig.closed = true
-			closeBatchSignals(sig, nil)
-			a.drainClosedIngestQueue()
-			return nil
-		}
-
-		a.queueMu.Lock()
-		wake := false
-		if len(a.pending) == 0 {
-			a.queueActive = false
-		} else {
-			wake = true
-		}
-		a.queueMu.Unlock()
-
-		closeBatchSignals(sig, nil)
-		if wake {
-			select {
-			case a.workerWake <- struct{}{}:
-			default:
-			}
-		}
-		return nil
-	}
-
+	// Hand any queued requests off to the ingest worker so this direct caller
+	// never blocks on another caller's subscriber delivery or ignores its own
+	// context deadline.
 	a.queueMu.Lock()
 	if len(a.pending) == 0 {
 		a.queueActive = false
 		a.queueMu.Unlock()
-	} else {
-		a.queueMu.Unlock()
-		select {
-		case a.workerWake <- struct{}{}:
-		default:
-		}
+		return nil
+	}
+	a.queueMu.Unlock()
+	select {
+	case a.workerWake <- struct{}{}:
+	default:
 	}
 
 	return nil
@@ -773,6 +740,7 @@ func closeBatchSignals(sig1, sig2 *ingestBatchSignal) {
 
 func (a *Alerts) applyBatch(ctx context.Context, batch []ingestRequest, direct bool) bool {
 	a.notifyBuf = a.notifyBuf[:0]
+	defer func() { clear(a.notifyBuf) }()
 
 	if !direct {
 		var now time.Time
@@ -858,7 +826,27 @@ func (a *Alerts) applyBatch(ctx context.Context, batch []ingestRequest, direct b
 	for _, l := range a.listeners {
 		a.listenersBuf = append(a.listenersBuf, l)
 	}
+	fanoutActive := len(a.listenersBuf) > 0
+	if fanoutActive {
+		a.fanoutActive = true
+	}
 	a.mtx.Unlock()
+
+	if fanoutActive {
+		defer func() {
+			a.mtx.Lock()
+			a.fanoutActive = false
+			retired := a.retiredListeners
+			a.retiredListeners = nil
+			a.mtx.Unlock()
+			for _, l := range retired {
+				for _, ch := range l.alerts {
+					close(ch)
+				}
+			}
+			clear(a.listenersBuf)
+		}()
+	}
 
 	a.writesBuf = slices.Grow(a.writesBuf[:0], len(a.listenersBuf))[:len(a.listenersBuf)]
 	clear(a.writesBuf)
@@ -886,6 +874,11 @@ func (a *Alerts) applyBatch(ctx context.Context, batch []ingestRequest, direct b
 		}
 
 		for li, l := range a.listenersBuf {
+			select {
+			case <-l.done:
+				continue
+			default:
+			}
 			select {
 			case l.shard(item.fp) <- msg:
 				a.writesBuf[li]++

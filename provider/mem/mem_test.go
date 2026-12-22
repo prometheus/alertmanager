@@ -729,65 +729,71 @@ func TestIngestQueueCancellationAndClose(t *testing.T) {
 
 	t.Run("context canceled while waiting for queue capacity", func(t *testing.T) {
 		t.Parallel()
-		cb := &barrierCallback{
-			firstEntered: make(chan struct{}),
-			releaseFirst: make(chan struct{}),
-		}
-		alerts, err := NewAlerts(
-			t.Context(),
-			time.Hour,
-			0,
-			cb,
-			promslog.NewNopLogger(),
-			eventrecorder.NopRecorder(),
-			nil,
-			nil,
-			WithIngestQueueCapacity(1),
-			WithMaxIngestBatchSize(16),
-		)
-		require.NoError(t, err)
-		t.Cleanup(alerts.Close)
+		synctest.Test(t, func(t *testing.T) {
+			cb := &barrierCallback{
+				firstEntered: make(chan struct{}),
+				releaseFirst: make(chan struct{}),
+			}
+			alerts, err := NewAlerts(
+				t.Context(),
+				time.Hour,
+				0,
+				cb,
+				promslog.NewNopLogger(),
+				eventrecorder.NopRecorder(),
+				nil,
+				nil,
+				WithIngestQueueCapacity(1),
+				WithMaxIngestBatchSize(16),
+			)
+			require.NoError(t, err)
+			defer alerts.Close()
 
-		now := time.Now()
-		mkAlert := func(i int) *alert.Alert {
-			return alert.New(model.Alert{
-				Labels:   model.LabelSet{"alertname": "Cancel", "id": model.LabelValue(strconv.Itoa(i))},
-				StartsAt: now,
-				EndsAt:   now.Add(time.Hour),
-			}, now, false)
-		}
+			now := time.Now()
+			mkAlert := func(i int) *alert.Alert {
+				return alert.New(model.Alert{
+					Labels:   model.LabelSet{"alertname": "Cancel", "id": model.LabelValue(strconv.Itoa(i))},
+					StartsAt: now,
+					EndsAt:   now.Add(time.Hour),
+				}, now, false)
+			}
 
-		done1 := make(chan error, 1)
-		go func() {
-			done1 <- alerts.Put(context.Background(), mkAlert(1))
-		}()
-		<-cb.firstEntered
+			done1 := make(chan error, 1)
+			go func() {
+				done1 <- alerts.Put(context.Background(), mkAlert(1))
+			}()
+			<-cb.firstEntered
 
-		// Fill the 1-slot ingest queue.
-		done2 := make(chan error, 1)
-		go func() {
-			done2 <- alerts.Put(context.Background(), mkAlert(2))
-		}()
-		require.Eventually(t, func() bool {
+			// Fill the 1-slot ingest queue.
+			done2 := make(chan error, 1)
+			go func() {
+				done2 <- alerts.Put(context.Background(), mkAlert(2))
+			}()
+			synctest.Wait()
 			alerts.queueMu.Lock()
-			n := len(alerts.pending)
+			require.Len(t, alerts.pending, 1)
 			alerts.queueMu.Unlock()
-			return n == 1
-		}, 2*time.Second, time.Millisecond)
 
-		// Caller 3 blocks waiting for queue space and respects context cancellation.
-		ctx3, cancel3 := context.WithCancel(context.Background())
-		done3 := make(chan error, 1)
-		go func() {
-			done3 <- alerts.Put(ctx3, mkAlert(3))
-		}()
-		cancel3()
-		require.ErrorIs(t, <-done3, context.Canceled)
+			// Caller 3 blocks waiting for queue space and respects context cancellation.
+			ctx3, cancel3 := context.WithCancel(context.Background())
+			done3 := make(chan error, 1)
+			go func() {
+				done3 <- alerts.Put(ctx3, mkAlert(3))
+			}()
+			synctest.Wait()
+			alerts.queueMu.Lock()
+			require.NotNil(t, alerts.spaceCh)
+			require.Len(t, alerts.pending, 1)
+			alerts.queueMu.Unlock()
 
-		close(cb.releaseFirst)
-		require.NoError(t, <-done1)
-		require.NoError(t, <-done2)
-		require.Equal(t, 2, alerts.alerts.Len())
+			cancel3()
+			require.ErrorIs(t, <-done3, context.Canceled)
+
+			close(cb.releaseFirst)
+			require.NoError(t, <-done1)
+			require.NoError(t, <-done2)
+			require.Equal(t, 2, alerts.alerts.Len())
+		})
 	})
 
 	t.Run("close unblocks queued callers and rejects further puts", func(t *testing.T) {
@@ -886,69 +892,379 @@ func TestGetDoesNotBlockOnStalledSubscriber(t *testing.T) {
 
 func TestIngestQueueMaxBatchWaitCoalescesTwoSignals(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		reg := prometheus.NewRegistry()
+		cb := &barrierCallback{
+			firstEntered: make(chan struct{}),
+			releaseFirst: make(chan struct{}),
+		}
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			reg,
+			nil,
+			WithIngestQueueCapacity(32),
+			WithMaxIngestBatchSize(16),
+			WithMaxIngestBatchWait(10*time.Millisecond),
+		)
+		require.NoError(t, err)
+		defer alerts.Close()
 
-	reg := prometheus.NewRegistry()
-	cb := &barrierCallback{
-		firstEntered: make(chan struct{}),
-		releaseFirst: make(chan struct{}),
-	}
-	alerts, err := NewAlerts(
-		t.Context(),
-		time.Hour,
-		0,
-		cb,
-		promslog.NewNopLogger(),
-		eventrecorder.NopRecorder(),
-		reg,
-		nil,
-		WithIngestQueueCapacity(32),
-		WithMaxIngestBatchSize(16),
-		WithMaxIngestBatchWait(10*time.Millisecond),
-	)
-	require.NoError(t, err)
-	t.Cleanup(alerts.Close)
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "WaitCoalesce", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
 
-	now := time.Now()
-	mkAlert := func(i int) *alert.Alert {
-		return alert.New(model.Alert{
-			Labels:   model.LabelSet{"alertname": "WaitCoalesce", "id": model.LabelValue(strconv.Itoa(i))},
-			StartsAt: now,
-			EndsAt:   now.Add(time.Hour),
-		}, now, false)
-	}
+		done1 := make(chan error, 1)
+		go func() {
+			done1 <- alerts.Put(context.Background(), mkAlert(0))
+		}()
+		<-cb.firstEntered
 
-	done1 := make(chan error, 1)
-	go func() {
-		done1 <- alerts.Put(context.Background(), mkAlert(0))
-	}()
-	<-cb.firstEntered
-
-	// Queue the first item, release putDirect so ingestLoop pops it and starts
-	// waiting up to maxIngestBatchWait for a second batch signal.
-	done2 := make(chan error, 1)
-	go func() {
-		done2 <- alerts.Put(context.Background(), mkAlert(1))
-	}()
-	require.Eventually(t, func() bool {
+		// Queue the first item, release putDirect so ingestLoop pops it and starts
+		// waiting up to maxIngestBatchWait for a second batch signal.
+		done2 := make(chan error, 1)
+		go func() {
+			done2 <- alerts.Put(context.Background(), mkAlert(1))
+		}()
+		synctest.Wait()
 		alerts.queueMu.Lock()
-		n := len(alerts.pending)
+		require.Len(t, alerts.pending, 1)
 		alerts.queueMu.Unlock()
-		return n == 1
-	}, 2*time.Second, time.Millisecond)
 
-	close(cb.releaseFirst)
-	require.NoError(t, <-done1)
-	require.NoError(t, alerts.Put(context.Background(), mkAlert(2)))
-	require.NoError(t, <-done2)
-	require.Equal(t, 3, alerts.alerts.Len())
+		close(cb.releaseFirst)
+		require.NoError(t, <-done1)
 
-	mfs, err := reg.Gather()
-	require.NoError(t, err)
-	var waitCount uint64
-	for _, mf := range mfs {
-		if mf.GetName() == "alertmanager_alerts_ingest_queue_wait_duration_seconds" {
-			waitCount = mf.GetMetric()[0].GetHistogram().GetSampleCount()
+		// Wait until ingestLoop has popped the first signal and entered batchTimer wait.
+		synctest.Wait()
+		alerts.queueMu.Lock()
+		require.Empty(t, alerts.pending)
+		require.Nil(t, alerts.pendingSignal)
+		alerts.queueMu.Unlock()
+
+		require.NoError(t, alerts.Put(context.Background(), mkAlert(2)))
+		require.NoError(t, <-done2)
+		require.Equal(t, 3, alerts.alerts.Len())
+
+		mfs, err := reg.Gather()
+		require.NoError(t, err)
+		var (
+			waitCount  uint64
+			batchCount uint64
+			batchSum   float64
+			bucket1    uint64
+			bucket2    uint64
+		)
+		for _, mf := range mfs {
+			switch mf.GetName() {
+			case "alertmanager_alerts_ingest_queue_wait_duration_seconds":
+				waitCount = mf.GetMetric()[0].GetHistogram().GetSampleCount()
+			case "alertmanager_alerts_ingest_batch_size":
+				h := mf.GetMetric()[0].GetHistogram()
+				batchCount = h.GetSampleCount()
+				batchSum = h.GetSampleSum()
+				for _, b := range h.GetBucket() {
+					switch b.GetUpperBound() {
+					case 1:
+						bucket1 = b.GetCumulativeCount()
+					case 2:
+						bucket2 = b.GetCumulativeCount()
+					}
+				}
+			}
+		}
+		require.Equal(t, uint64(2), waitCount)
+		// Direct batch of 1 + worker batch coalescing 2 distinct signals = 2 batches, 3 alerts.
+		require.Equal(t, uint64(2), batchCount)
+		require.Equal(t, float64(3), batchSum)
+		require.Equal(t, uint64(1), bucket1)
+		require.Equal(t, uint64(2), bucket2)
+	})
+}
+
+type armedBarrierCallback struct {
+	armed   atomic.Bool
+	matchFP model.Fingerprint
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *armedBarrierCallback) PreStore(alrt *alert.Alert, _ bool) error {
+	if c.armed.Load() && (c.matchFP == 0 || alrt.Fingerprint() == c.matchFP) {
+		c.once.Do(func() {
+			close(c.entered)
+			<-c.release
+		})
+	}
+	return nil
+}
+
+func (c *armedBarrierCallback) PostStore(_ *alert.Alert, _ bool) {}
+func (c *armedBarrierCallback) PostDelete(_ *alert.Alert)        {}
+func (c *armedBarrierCallback) PostGC(_ model.Fingerprints)      {}
+
+func TestIngestQueueClonesQueuedSliceOnCancel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		mkAlert := func(id string) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "CloneSlice", "id": model.LabelValue(id)},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		alertHold := mkAlert("hold")
+		alertA := mkAlert("a")
+		alertB := mkAlert("b")
+		alertC := mkAlert("c")
+
+		holdCB := &armedBarrierCallback{
+			matchFP: alertHold.Fingerprint(),
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		holdCB.armed.Store(true)
+		pauseACB := &armedBarrierCallback{
+			matchFP: alertA.Fingerprint(),
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		pauseACB.armed.Store(true)
+
+		cb := &chainedCallback{cbs: []AlertStoreCallback{holdCB, pauseACB}}
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			nil,
+			nil,
+			WithIngestQueueCapacity(8),
+			WithMaxIngestBatchSize(16),
+		)
+		require.NoError(t, err)
+		defer alerts.Close()
+
+		doneHold := make(chan error, 1)
+		go func() {
+			doneHold <- alerts.Put(context.Background(), alertHold)
+		}()
+		<-holdCB.entered
+
+		// Enqueue a mutable 2-element slice while the direct Put holds the queue active.
+		batch := []*alert.Alert{alertA, alertB}
+		ctxQ, cancelQ := context.WithCancel(context.Background())
+		doneQ := make(chan error, 1)
+		go func() {
+			doneQ <- alerts.Put(ctxQ, batch...)
+		}()
+		synctest.Wait()
+		alerts.queueMu.Lock()
+		require.Len(t, alerts.pending, 1)
+		alerts.queueMu.Unlock()
+
+		// Release the direct Put so the worker begins processing [A, B] and pauses in PreStore(A).
+		close(holdCB.release)
+		require.NoError(t, <-doneHold)
+		<-pauseACB.entered
+
+		// Cancel queued Put and mutate the caller's slice after Put returns.
+		cancelQ()
+		require.ErrorIs(t, <-doneQ, context.Canceled)
+		batch[1] = alertC
+
+		close(pauseACB.release)
+		synctest.Wait()
+
+		_, err = alerts.Get(alertB.Fingerprint())
+		require.NoError(t, err)
+		_, err = alerts.Get(alertC.Fingerprint())
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+}
+
+type chainedCallback struct {
+	cbs []AlertStoreCallback
+}
+
+func (c *chainedCallback) PreStore(alrt *alert.Alert, existing bool) error {
+	for _, cb := range c.cbs {
+		if err := cb.PreStore(alrt, existing); err != nil {
+			return err
 		}
 	}
-	require.GreaterOrEqual(t, waitCount, uint64(1))
+	return nil
+}
+
+func (c *chainedCallback) PostStore(alrt *alert.Alert, existing bool) {
+	for _, cb := range c.cbs {
+		cb.PostStore(alrt, existing)
+	}
+}
+
+func (c *chainedCallback) PostDelete(alrt *alert.Alert) {
+	for _, cb := range c.cbs {
+		cb.PostDelete(alrt)
+	}
+}
+
+func (c *chainedCallback) PostGC(fps model.Fingerprints) {
+	for _, cb := range c.cbs {
+		cb.PostGC(fps)
+	}
+}
+
+func TestDirectPutDoesNotWaitForQueuedSubscriberDelivery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cb := &armedBarrierCallback{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			nil,
+			nil,
+		)
+		require.NoError(t, err)
+		defer alerts.Close()
+
+		it := alerts.Subscribe("stalled")
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "DirectHandoff", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		// Pre-fill all but one slot of the subscriber channel.
+		for i := range alertChannelLength - 1 {
+			require.NoError(t, alerts.Put(context.Background(), mkAlert(i)))
+		}
+
+		// Arm the barrier for direct Put(A), then enqueue Put(B) behind it.
+		cb.armed.Store(true)
+		doneA := make(chan error, 1)
+		go func() {
+			doneA <- alerts.Put(context.Background(), mkAlert(alertChannelLength))
+		}()
+		<-cb.entered
+
+		doneB := make(chan error, 1)
+		go func() {
+			doneB <- alerts.Put(context.Background(), mkAlert(alertChannelLength+1))
+		}()
+		synctest.Wait()
+		alerts.queueMu.Lock()
+		require.Len(t, alerts.pending, 1)
+		alerts.queueMu.Unlock()
+
+		// Release A: it takes the last free buffer slot and must return immediately
+		// while B blocks on the full subscriber inside the ingest worker.
+		close(cb.release)
+		synctest.Wait()
+
+		select {
+		case errA := <-doneA:
+			require.NoError(t, errA)
+		default:
+			t.Fatal("direct Put(A) blocked on queued Put(B) subscriber delivery")
+		}
+
+		select {
+		case errB := <-doneB:
+			t.Fatalf("expected queued Put(B) to still be blocked on stalled subscriber, got %v", errB)
+		default:
+		}
+
+		it.Close()
+		require.NoError(t, <-doneB)
+	})
+}
+
+func TestFanoutSafeWhenGCListenersRunsConcurrently(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			noopCallback{},
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			nil,
+			nil,
+		)
+		require.NoError(t, err)
+		defer alerts.Close()
+
+		it1 := alerts.Subscribe("retired-during-fanout")
+		it2 := alerts.Subscribe("stalled")
+
+		it1Closed := make(chan struct{})
+		go func() {
+			defer close(it1Closed)
+			for range it1.Next() {
+			}
+		}()
+
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "FanoutGC", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		// Fill it2 completely while it1 is continuously drained.
+		for i := range alertChannelLength {
+			require.NoError(t, alerts.Put(context.Background(), mkAlert(i)))
+		}
+		synctest.Wait()
+
+		// Trigger a Put whose fan-out snapshots [it1, it2] and blocks sending to it2.
+		putDone := make(chan error, 1)
+		go func() {
+			putDone <- alerts.Put(context.Background(), mkAlert(alertChannelLength))
+		}()
+		synctest.Wait()
+
+		// Retire it1 and run gcListeners while applyBatch is still blocked on it2.
+		// Shard channel closure must be deferred until fan-out finishes.
+		it1.Close()
+		alerts.gcListeners()
+		synctest.Wait()
+
+		select {
+		case <-it1Closed:
+			t.Fatal("it1 channel was closed while fan-out was still active")
+		default:
+		}
+
+		// Unblock it2 so applyBatch finishes cleanly without panicking and closes it1.
+		it2.Close()
+		require.NoError(t, <-putDone)
+		<-it1Closed
+	})
 }
