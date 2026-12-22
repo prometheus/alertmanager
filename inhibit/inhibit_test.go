@@ -765,3 +765,27 @@ func BenchmarkFingerprintEquals(b *testing.B) {
 		})
 	}
 }
+
+func TestInhibitRuleReceiverMatchers(t *testing.T) {
+	t.Parallel()
+
+	rule := amcommoncfg.InhibitRule{
+		SourceMatchers:   amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "s", Value: "1"}},
+		TargetMatchers:   amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "t", Value: "1"}},
+		ReceiverMatchers: amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "name", Value: "chat"}},
+	}
+	ih := NewInhibitor(nil, []amcommoncfg.InhibitRule{rule}, nopLogger, eventrecorder.NopRecorder())
+	now := time.Now()
+	ih.rules[0].cache.set(alert.New(model.Alert{
+		Labels:   model.LabelSet{"s": "1"},
+		StartsAt: now.Add(-time.Minute),
+		EndsAt:   now.Add(time.Hour),
+	}, time.Time{}, false))
+
+	target := labelset.FromModel(model.LabelSet{"t": "1"})
+	ctx := context.Background()
+	require.True(t, ih.ForReceiver(map[string]string{"name": "chat"}).Mutes(ctx, target), "matching receiver")
+	require.False(t, ih.ForReceiver(map[string]string{"name": "pager"}).Mutes(ctx, target), "other receiver")
+	require.False(t, ih.ForReceiver(nil).Mutes(ctx, target), "receiver without labels")
+	require.False(t, ih.Mutes(ctx, target), "no receiver known")
+}

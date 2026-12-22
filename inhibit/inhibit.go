@@ -166,8 +166,33 @@ func (ih *Inhibitor) Stop() {
 }
 
 // Mutes returns true iff the given label set is muted.  It implements the
-// Muter interface.
+// Muter interface. Receiver-scoped rules need a receiver; use ForReceiver.
 func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
+	return ih.mutes(ctx, lset, nil)
+}
+
+// ReceiverInhibitor is an Inhibitor bound to one receiver's labels; it implements Muter.
+type ReceiverInhibitor struct {
+	ih     *Inhibitor
+	labels model.LabelSet
+}
+
+// ForReceiver returns a Muter that also applies rules whose receiver matchers match receiverLabels.
+func (ih *Inhibitor) ForReceiver(receiverLabels map[string]string) *ReceiverInhibitor {
+	ls := make(model.LabelSet, len(receiverLabels))
+	for k, v := range receiverLabels {
+		ls[model.LabelName(k)] = model.LabelValue(v)
+	}
+	return &ReceiverInhibitor{ih: ih, labels: ls}
+}
+
+// Mutes returns true iff the given label set is muted for the receiver.
+func (ri *ReceiverInhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
+	return ri.ih.mutes(ctx, lset, ri.labels)
+}
+
+// mutes skips receiver-scoped rules when receiverLabels is nil, as no receiver is known.
+func (ih *Inhibitor) mutes(ctx context.Context, lset labelset.LabelSet, receiverLabels model.LabelSet) bool {
 	fp := lset.Fingerprint()
 
 	_, span := tracer.StartInhibitorMutes(ctx, fp)
@@ -184,6 +209,9 @@ func (ih *Inhibitor) Mutes(ctx context.Context, lset labelset.LabelSet) bool {
 
 	now := time.Now()
 	for _, r := range ih.rules {
+		if len(r.ReceiverMatchers) > 0 && (receiverLabels == nil || !r.ReceiverMatchers.Matches(receiverLabels)) {
+			continue
+		}
 		if !r.TargetMatchers.Matches(lset.LabelSet) {
 			// If target side of rule doesn't match, we don't need to look any further.
 			continue
@@ -226,6 +254,8 @@ type InhibitRule struct {
 	// The label names whose values need to be identical in source and target
 	// alerts in order for the inhibition to take effect, sorted.
 	Equal []model.LabelName
+	// Filters on receiver labels that limit the rule to some receivers; empty means all.
+	ReceiverMatchers labels.Matchers
 
 	// Cache of alerts matching source labels.
 	cache *cache
@@ -290,12 +320,13 @@ func NewInhibitRule(cr amcommoncfg.InhibitRule) *InhibitRule {
 	equal = slices.Compact(equal)
 
 	return &InhibitRule{
-		Name:           cr.Name,
-		SourceMatchers: sourcem,
-		TargetMatchers: targetm,
-		Equal:          equal,
-		cache:          newCache(equal),
-		event:          []eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(cr.Name, sourcem, targetm, equal)},
+		Name:             cr.Name,
+		SourceMatchers:   sourcem,
+		TargetMatchers:   targetm,
+		Equal:            equal,
+		ReceiverMatchers: labels.Matchers(cr.ReceiverMatchers),
+		cache:            newCache(equal),
+		event:            []eventrecorder.InhibitRule{eventrecorder.NewInhibitRule(cr.Name, sourcem, targetm, equal)},
 	}
 }
 
