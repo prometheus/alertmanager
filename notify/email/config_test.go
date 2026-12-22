@@ -103,9 +103,10 @@ to: 'a@'
 
 func TestEmailConfig_UnmarshalYAML(t *testing.T) {
 	testConfig := []struct {
-		name     string
-		in       string
-		expected error
+		name                 string
+		in                   string
+		expected             error
+		expectedThreadByDate string
 	}{
 		{
 			name: "with basic config - it succeeds",
@@ -128,6 +129,17 @@ threading:
   enabled: true
   thread_by_date: daily
 `,
+			expectedThreadByDate: "daily",
+		},
+		{
+			name: "with thread_by_date none - it stays none",
+			in: `
+to: foobar@example.com
+threading:
+  enabled: true
+  thread_by_date: none
+`,
+			expectedThreadByDate: "none",
 		},
 		{
 			name: "with threading enabled and no thread_by_date - it defaults to daily",
@@ -136,6 +148,7 @@ to: foobar@example.com
 threading:
   enabled: true
 `,
+			expectedThreadByDate: "daily",
 		},
 		{
 			name: "with invalid threading - it fails",
@@ -163,8 +176,8 @@ headers: {X-Custom-Header: CustomValue, X-CUSTOM-HEADER: AnotherValue}
 			err := yaml.UnmarshalStrict([]byte(tt.in), &cfg)
 
 			require.Equal(t, tt.expected, err)
-			if tt.expected == nil && cfg.Threading.Enabled {
-				require.Equal(t, "daily", cfg.Threading.ThreadByDate)
+			if tt.expected == nil {
+				require.Equal(t, tt.expectedThreadByDate, cfg.Threading.ThreadByDate)
 			}
 		})
 	}
