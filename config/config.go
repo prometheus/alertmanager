@@ -187,7 +187,16 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 	}
 
 	cfg.Global.HTTPConfig.SetDirectory(baseDir)
+	globalSMTPTLS := cfg.Global.SMTPTLSConfig
+	globalSMTPTLS.SetDirectory(baseDir)
 	for _, receiver := range cfg.Receivers {
+		for _, cfg := range receiver.EmailConfigs {
+			// Without a tls_config of its own, an email config shares the
+			// global one, which must not be resolved again.
+			if cfg.TLSConfig != globalSMTPTLS {
+				cfg.TLSConfig.SetDirectory(baseDir)
+			}
+		}
 		for _, cfg := range receiver.OpsGenieConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}

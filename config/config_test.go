@@ -72,6 +72,53 @@ event_recorder:
 	require.Equal(t, "/etc/alertmanager/pipeline-token", auth.CredentialsFile)
 }
 
+func TestEmailTLSConfigRelativePaths(t *testing.T) {
+	t.Parallel()
+
+	// With a relative base directory, resolving a path twice shows.
+	for _, dir := range []string{"/etc/alertmanager", "conf"} {
+		t.Run(dir, func(t *testing.T) {
+			cfg, err := Load(`
+global:
+  smtp_smarthost: localhost:25
+  smtp_from: alertmanager@example.com
+  smtp_tls_config:
+    ca_file: ca.pem
+    cert_file: cert.pem
+    key_file: key.pem
+route:
+  receiver: default
+receivers:
+- name: default
+  email_configs:
+  - to: inherited@example.com
+  - to: inherited-too@example.com
+  - to: override@example.com
+    tls_config:
+      ca_file: ca2.pem
+      cert_file: cert2.pem
+      key_file: key2.pem
+`)
+			require.NoError(t, err)
+
+			resolveFilepaths(dir, cfg)
+
+			emails := cfg.Receivers[0].EmailConfigs
+			require.Len(t, emails, 3)
+			for _, tls := range []*commoncfg.TLSConfig{cfg.Global.SMTPTLSConfig, emails[0].TLSConfig, emails[1].TLSConfig} {
+				require.Equal(t, dir+"/ca.pem", tls.CAFile)
+				require.Equal(t, dir+"/cert.pem", tls.CertFile)
+				require.Equal(t, dir+"/key.pem", tls.KeyFile)
+			}
+
+			override := emails[2].TLSConfig
+			require.Equal(t, dir+"/ca2.pem", override.CAFile)
+			require.Equal(t, dir+"/cert2.pem", override.CertFile)
+			require.Equal(t, dir+"/key2.pem", override.KeyFile)
+		})
+	}
+}
+
 func TestDefaultReceiverExists(t *testing.T) {
 	in := `
 route:
