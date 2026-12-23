@@ -75,7 +75,10 @@ event_recorder:
 func TestEmailTLSConfigRelativePaths(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := Load(`
+	// With a relative base directory, resolving a path twice shows.
+	for _, dir := range []string{"/etc/alertmanager", "conf"} {
+		t.Run(dir, func(t *testing.T) {
+			cfg, err := Load(`
 global:
   smtp_smarthost: localhost:25
   smtp_from: alertmanager@example.com
@@ -89,30 +92,31 @@ receivers:
 - name: default
   email_configs:
   - to: inherited@example.com
+  - to: inherited-too@example.com
   - to: override@example.com
     tls_config:
       ca_file: ca2.pem
       cert_file: cert2.pem
       key_file: key2.pem
 `)
-	require.NoError(t, err)
+			require.NoError(t, err)
 
-	resolveFilepaths("/etc/alertmanager", cfg)
+			resolveFilepaths(dir, cfg)
 
-	require.Equal(t, "/etc/alertmanager/ca.pem", cfg.Global.SMTPTLSConfig.CAFile)
-	require.Equal(t, "/etc/alertmanager/cert.pem", cfg.Global.SMTPTLSConfig.CertFile)
-	require.Equal(t, "/etc/alertmanager/key.pem", cfg.Global.SMTPTLSConfig.KeyFile)
+			emails := cfg.Receivers[0].EmailConfigs
+			require.Len(t, emails, 3)
+			for _, tls := range []*commoncfg.TLSConfig{cfg.Global.SMTPTLSConfig, emails[0].TLSConfig, emails[1].TLSConfig} {
+				require.Equal(t, dir+"/ca.pem", tls.CAFile)
+				require.Equal(t, dir+"/cert.pem", tls.CertFile)
+				require.Equal(t, dir+"/key.pem", tls.KeyFile)
+			}
 
-	require.Len(t, cfg.Receivers[0].EmailConfigs, 2)
-	inherited := cfg.Receivers[0].EmailConfigs[0].TLSConfig
-	require.Equal(t, "/etc/alertmanager/ca.pem", inherited.CAFile)
-	require.Equal(t, "/etc/alertmanager/cert.pem", inherited.CertFile)
-	require.Equal(t, "/etc/alertmanager/key.pem", inherited.KeyFile)
-
-	override := cfg.Receivers[0].EmailConfigs[1].TLSConfig
-	require.Equal(t, "/etc/alertmanager/ca2.pem", override.CAFile)
-	require.Equal(t, "/etc/alertmanager/cert2.pem", override.CertFile)
-	require.Equal(t, "/etc/alertmanager/key2.pem", override.KeyFile)
+			override := emails[2].TLSConfig
+			require.Equal(t, dir+"/ca2.pem", override.CAFile)
+			require.Equal(t, dir+"/cert2.pem", override.CertFile)
+			require.Equal(t, dir+"/key2.pem", override.KeyFile)
+		})
+	}
 }
 
 func TestDefaultReceiverExists(t *testing.T) {
