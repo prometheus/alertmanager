@@ -210,7 +210,7 @@ func TestEventConstructors(t *testing.T) {
 		NewSilenceMutedAlertEvent(nil, 0, nil),
 		NewSilenceCreatedEvent(nil),
 		NewSilenceUpdatedEvent(nil),
-		NewInhibitionMutedAlertEvent([]InhibitRule{rule}, 0, nil, nil),
+		NewInhibitionMutedAlertEvent([]InhibitRule{rule}, 0, nil, nil, ""),
 	}
 
 	for _, event := range constructed {

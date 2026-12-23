@@ -16,16 +16,21 @@ package inhibit
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/common/promslog"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/prometheus/alertmanager/alert"
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/eventrecorder"
+	eventsv2 "github.com/prometheus/alertmanager/eventrecorder/events/v2"
 	"github.com/prometheus/alertmanager/labelset"
 	"github.com/prometheus/alertmanager/marker"
 	"github.com/prometheus/alertmanager/pkg/labels"
@@ -769,12 +774,20 @@ func BenchmarkFingerprintEquals(b *testing.B) {
 func TestInhibitRuleReceiverMatchers(t *testing.T) {
 	t.Parallel()
 
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	recorder := eventrecorder.NewRecorderFromConfig(eventrecorder.Config{
+		FileOutputs: []eventrecorder.FileOutputConfig{{Name: "test", Path: path}},
+	}, "test", nopLogger, nil)
+	t.Cleanup(func() { require.NoError(t, recorder.Close()) })
+
+	receiverMatcher, err := labels.NewMatcher(labels.MatchRegexp, "name", "chat|ops")
+	require.NoError(t, err)
 	rule := amcommoncfg.InhibitRule{
 		SourceMatchers:   amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "s", Value: "1"}},
 		TargetMatchers:   amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "t", Value: "1"}},
-		ReceiverMatchers: amcommoncfg.Matchers{&labels.Matcher{Type: labels.MatchEqual, Name: "name", Value: "chat"}},
+		ReceiverMatchers: amcommoncfg.Matchers{receiverMatcher},
 	}
-	ih := NewInhibitor(nil, []amcommoncfg.InhibitRule{rule}, nopLogger, eventrecorder.NopRecorder())
+	ih := NewInhibitor(nil, []amcommoncfg.InhibitRule{rule}, nopLogger, recorder)
 	now := time.Now()
 	ih.rules[0].cache.set(alert.New(model.Alert{
 		Labels:   model.LabelSet{"s": "1"},
@@ -783,9 +796,21 @@ func TestInhibitRuleReceiverMatchers(t *testing.T) {
 	}, time.Time{}, false))
 
 	target := labelset.FromModel(model.LabelSet{"t": "1"})
-	ctx := context.Background()
+	ctx := eventrecorder.WithEventRecording(context.Background())
 	require.True(t, ih.ForReceiver(map[string]string{"name": "chat"}).Mutes(ctx, target), "matching receiver")
+	require.True(t, ih.ForReceiver(map[string]string{"name": "ops"}).Mutes(ctx, target), "second matching receiver")
 	require.False(t, ih.ForReceiver(map[string]string{"name": "pager"}).Mutes(ctx, target), "other receiver")
 	require.False(t, ih.ForReceiver(nil).Mutes(ctx, target), "receiver without labels")
 	require.False(t, ih.Mutes(ctx, target), "no receiver known")
+	require.NoError(t, recorder.Close())
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var receivers []string
+	for line := range strings.Lines(strings.TrimSpace(string(data))) {
+		var recorded eventsv2.Event
+		require.NoError(t, protojson.Unmarshal([]byte(line), &recorded))
+		receivers = append(receivers, recorded.GetData().GetInhibitionMutedAlert().GetReceiverName())
+	}
+	require.Equal(t, []string{"chat", "ops"}, receivers)
 }

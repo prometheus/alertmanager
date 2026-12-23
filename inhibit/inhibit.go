@@ -227,6 +227,7 @@ func (ih *Inhibitor) mutes(ctx context.Context, lset labelset.LabelSet, receiver
 					r.event,
 					fp, lset.LabelSet,
 					[]model.Fingerprint{inhibitedByFP},
+					string(receiverLabels["name"]),
 				)
 			})
 			return true
