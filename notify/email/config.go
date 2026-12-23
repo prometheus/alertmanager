@@ -94,6 +94,10 @@ func (c *EmailConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	}
 	c.Headers = normalizedHeaders
 
+	if c.Threading.Enabled && c.Threading.ThreadByDate == "" {
+		c.Threading.ThreadByDate = "daily"
+	}
+
 	return c.Validate()
 }
 
