@@ -46,6 +46,8 @@ type InhibitRule struct {
 	// A set of labels that must be equal between the source and target alert
 	// for them to be a match.
 	Equal []string `yaml:"equal,omitempty" json:"equal,omitempty"`
+	// ReceiverMatchers limits the rule to matching receivers; empty means all receivers.
+	ReceiverMatchers Matchers `yaml:"receiver_matchers,omitempty" json:"receiver_matchers,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface for InhibitRule.

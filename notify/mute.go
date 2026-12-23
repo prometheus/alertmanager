@@ -98,7 +98,7 @@ func (n *MuteStage) Exec(ctx context.Context, logger *slog.Logger, alerts ...*al
 		switch n.muter.(type) {
 		case *silence.Silencer:
 			reason = SuppressedReasonSilence
-		case *inhibit.Inhibitor:
+		case *inhibit.Inhibitor, *inhibit.ReceiverInhibitor:
 			reason = SuppressedReasonInhibition
 		default:
 		}

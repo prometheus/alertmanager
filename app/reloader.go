@@ -113,8 +113,10 @@ func (r *reloader) reload(conf *config.Config) error {
 
 	// Build the map of receiver to integrations.
 	receivers := make(map[string][]notify.Integration, len(activeReceivers))
+	receiverLabels := make(map[string]map[string]string, len(conf.Receivers))
 	var integrationsNum int
 	for _, rcv := range conf.Receivers {
+		receiverLabels[rcv.Name] = rcv.Labels
 		if _, found := activeReceivers[rcv.Name]; !found {
 			// No need to build a receiver if no route is using it.
 			configLogger.Info("skipping creation of receiver not referenced by any route", "receiver", rcv.Name)
@@ -175,6 +177,7 @@ func (r *reloader) reload(conf *config.Config) error {
 
 	pipeline := r.pipelineBuilder.New(
 		receivers,
+		receiverLabels,
 		r.waitFunc,
 		newInhibitor,
 		r.silencer,

@@ -232,7 +232,7 @@ func NewInhibitRule(name string, sourceMatchers, targetMatchers labels.Matchers,
 }
 
 // NewInhibitionMutedAlertEvent constructs inhibition-muted-alert event data.
-func NewInhibitionMutedAlertEvent(rules []InhibitRule, fp model.Fingerprint, labelSet model.LabelSet, inhibitingFPs []model.Fingerprint) EventData {
+func NewInhibitionMutedAlertEvent(rules []InhibitRule, fp model.Fingerprint, labelSet model.LabelSet, inhibitingFPs []model.Fingerprint, receiverName string) EventData {
 	fps := make([]uint64, len(inhibitingFPs))
 	for i, fingerprint := range inhibitingFPs {
 		fps[i] = uint64(fingerprint)
@@ -244,7 +244,7 @@ func NewInhibitionMutedAlertEvent(rules []InhibitRule, fp model.Fingerprint, lab
 	return newEventData("inhibition_muted_alert", &events.EventData{EventType: &events.EventData_InhibitionMutedAlert{
 		InhibitionMutedAlert: &events.InhibitionMutedAlertEvent{
 			InhibitRules: eventRules, MutedAlert: &events.MutedAlert{Fingerprint: uint64(fp), Labels: labelSetMap(labelSet)},
-			InhibitingFingerprints: fps,
+			InhibitingFingerprints: fps, ReceiverName: receiverName,
 		},
 	}})
 }
