@@ -103,6 +103,7 @@ func (m *Metrics) InitializeFor(receiver map[string][]Integration) {
 				m.numNotifications.WithLabelValues(integration.Name(), name)
 				m.numNotificationRequestsTotal.WithLabelValues(integration.Name(), name)
 				m.numNotificationRequestsFailedTotal.WithLabelValues(integration.Name(), name)
+				m.numNotificationRecipientsFailedTotal.WithLabelValues(integration.Name(), name)
 				m.notificationLatencySeconds.WithLabelValues(integration.Name(), name)
 
 				for _, reason := range possibleFailureReasonCategory {
@@ -138,6 +139,7 @@ func (m *Metrics) InitializeFor(receiver map[string][]Integration) {
 		m.numNotifications.WithLabelValues(integration)
 		m.numNotificationRequestsTotal.WithLabelValues(integration)
 		m.numNotificationRequestsFailedTotal.WithLabelValues(integration)
+		m.numNotificationRecipientsFailedTotal.WithLabelValues(integration)
 		m.notificationLatencySeconds.WithLabelValues(integration)
 
 		for _, reason := range possibleFailureReasonCategory {

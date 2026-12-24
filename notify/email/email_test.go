@@ -835,6 +835,15 @@ func TestEmailSkipFailedRecipients(t *testing.T) {
 			wantFailed:   []string{"bad@example.com"},
 		},
 		{
+			name:         "skips rejected recipient before valid recipient",
+			skip:         true,
+			to:           "bad@example.com, good@example.com",
+			reject:       map[string]error{"bad@example.com": permanentErr},
+			wantData:     true,
+			wantAccepted: []string{"good@example.com"},
+			wantFailed:   []string{"bad@example.com"},
+		},
+		{
 			name:         "retries transient recipient error",
 			skip:         true,
 			to:           "good@example.com, temporary@example.com",

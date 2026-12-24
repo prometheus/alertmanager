@@ -483,27 +483,38 @@ func TestRetryStageSkipsMutedGroup(t *testing.T) {
 func TestRetryStageRecordsFailedRecipients(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		verdict   NotifyVerdict
+		verdicts  []NotifyVerdict
 		wantErr   bool
 		wantCount float64
 	}{
 		{
 			name:      "success with skipped recipient",
-			verdict:   Success().WithFailedRecipients("bad@example.com"),
+			verdicts:  []NotifyVerdict{Success().WithFailedRecipients("bad@example.com")},
 			wantCount: 1,
 		},
 		{
 			name:      "unrecoverable with all recipients failed",
-			verdict:   Unrecoverable(errors.New("all recipients failed"), DefaultReason).WithFailedRecipients("bad1@example.com", "bad2@example.com"),
+			verdicts:  []NotifyVerdict{Unrecoverable(errors.New("all recipients failed"), DefaultReason).WithFailedRecipients("bad1@example.com", "bad2@example.com")},
 			wantErr:   true,
 			wantCount: 2,
 		},
+		{
+			name: "retryable verdict with skipped recipient",
+			verdicts: []NotifyVerdict{
+				Retry(0, errors.New("temporary failure"), DefaultReason).WithFailedRecipients("bad@example.com"),
+				Success(),
+			},
+			wantCount: 1,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
 			i := Integration{
 				name: "email",
 				notifier: notifierFunc(func(ctx context.Context, alerts ...*alert.Alert) NotifyVerdict {
-					return tc.verdict
+					verdict := tc.verdicts[calls]
+					calls++
+					return verdict
 				}),
 				rs: sendResolved(true),
 			}
@@ -519,6 +530,7 @@ func TestRetryStageRecordsFailedRecipients(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, []*alert.Alert{a}, res)
 			}
+			require.Equal(t, len(tc.verdicts), calls)
 
 			got := prom_testutil.ToFloat64(metrics.numNotificationRecipientsFailedTotal.WithLabelValues("email"))
 			require.Equal(t, tc.wantCount, got)
