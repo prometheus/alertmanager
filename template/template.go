@@ -286,7 +286,7 @@ var DefaultFuncs = FuncMap{
 	"title": func(text string) string {
 		// Casers should not be shared between goroutines, instead
 		// create a new caser each time this function is called.
-		return cases.Title(language.AmericanEnglish).String(text)
+		return cases.Title(language.AmericanEnglish, cases.NoLower).String(text)
 	},
 	"trimSpace": strings.TrimSpace,
 	// join is equal to strings.Join but inverts the argument order
