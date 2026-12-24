@@ -65,6 +65,9 @@ type EmailConfig struct {
 	// nil (default): auto-detect based on port (465=implicit, other=explicit) for backward compatibility
 	ForceImplicitTLS *bool           `yaml:"force_implicit_tls,omitempty" json:"force_implicit_tls,omitempty"`
 	Threading        ThreadingConfig `yaml:"threading,omitempty" json:"threading,omitempty"`
+	// SkipFailedRecipients skips recipients that the SMTP server permanently
+	// rejects and continues delivering to the remaining recipients.
+	SkipFailedRecipients bool `yaml:"skip_failed_recipients,omitempty" json:"skip_failed_recipients,omitempty"`
 }
 
 // ThreadingConfig configures mail threading.

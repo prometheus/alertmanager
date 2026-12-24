@@ -22,12 +22,13 @@ import (
 )
 
 type Metrics struct {
-	numNotifications                   *prometheus.CounterVec
-	numTotalFailedNotifications        *prometheus.CounterVec
-	numNotificationRequestsTotal       *prometheus.CounterVec
-	numNotificationRequestsFailedTotal *prometheus.CounterVec
-	numNotificationSuppressedTotal     *prometheus.CounterVec
-	notificationLatencySeconds         *prometheus.HistogramVec
+	numNotifications                     *prometheus.CounterVec
+	numTotalFailedNotifications          *prometheus.CounterVec
+	numNotificationRequestsTotal         *prometheus.CounterVec
+	numNotificationRequestsFailedTotal   *prometheus.CounterVec
+	numNotificationRecipientsFailedTotal *prometheus.CounterVec
+	numNotificationSuppressedTotal       *prometheus.CounterVec
+	notificationLatencySeconds           *prometheus.HistogramVec
 
 	ff featurecontrol.Flagger
 }
@@ -60,6 +61,11 @@ func NewMetrics(r prometheus.Registerer, ff featurecontrol.Flagger) *Metrics {
 			Name:      "notification_requests_failed_total",
 			Help:      "The total number of failed notification requests.",
 		}, labels),
+		numNotificationRecipientsFailedTotal: promauto.With(r).NewCounterVec(prometheus.CounterOpts{
+			Namespace: "alertmanager",
+			Name:      "notification_recipients_failed_total",
+			Help:      "The total number of notification recipients that permanently failed and were skipped.",
+		}, labels),
 		numNotificationSuppressedTotal: promauto.With(r).NewCounterVec(prometheus.CounterOpts{
 			Namespace: "alertmanager",
 			Name:      "notifications_suppressed_total",
@@ -87,6 +93,7 @@ func (m *Metrics) InitializeFor(receiver map[string][]Integration) {
 		m.numNotifications.Reset()
 		m.numNotificationRequestsTotal.Reset()
 		m.numNotificationRequestsFailedTotal.Reset()
+		m.numNotificationRecipientsFailedTotal.Reset()
 		m.notificationLatencySeconds.Reset()
 		m.numTotalFailedNotifications.Reset()
 

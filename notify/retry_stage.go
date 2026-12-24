@@ -148,6 +148,9 @@ func (r RetryStage) exec(ctx context.Context, l *slog.Logger, alerts ...*alert.A
 		case <-tick.C:
 			now := time.Now()
 			verdict := r.integration.Notify(ctx, sent...)
+			if n := len(verdict.FailedRecipients()); n > 0 {
+				r.metrics.numNotificationRecipientsFailedTotal.WithLabelValues(r.labelValues...).Add(float64(n))
+			}
 			i++
 			dur := time.Since(now)
 			// Back off from the end of the attempt, not from its start, so a

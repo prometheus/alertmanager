@@ -480,6 +480,52 @@ func TestRetryStageSkipsMutedGroup(t *testing.T) {
 	require.Zero(t, prom_testutil.CollectAndCount(metrics.numNotifications))
 }
 
+func TestRetryStageRecordsFailedRecipients(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		verdict   NotifyVerdict
+		wantErr   bool
+		wantCount float64
+	}{
+		{
+			name:      "success with skipped recipient",
+			verdict:   Success().WithFailedRecipients("bad@example.com"),
+			wantCount: 1,
+		},
+		{
+			name:      "unrecoverable with all recipients failed",
+			verdict:   Unrecoverable(errors.New("all recipients failed"), DefaultReason).WithFailedRecipients("bad1@example.com", "bad2@example.com"),
+			wantErr:   true,
+			wantCount: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i := Integration{
+				name: "email",
+				notifier: notifierFunc(func(ctx context.Context, alerts ...*alert.Alert) NotifyVerdict {
+					return tc.verdict
+				}),
+				rs: sendResolved(true),
+			}
+			metrics := NewMetrics(prometheus.NewRegistry(), featurecontrol.NoopFlags{})
+			r := NewRetryStage(i, "", metrics, eventrecorder.NopRecorder())
+			ctx := WithFiringAlerts(context.Background(), []uint64{0})
+			a := alert.New(model.Alert{EndsAt: time.Now().Add(time.Hour)}, time.Time{}, false)
+
+			_, res, err := r.Exec(ctx, promslog.NewNopLogger(), a)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, []*alert.Alert{a}, res)
+			}
+
+			got := prom_testutil.ToFloat64(metrics.numNotificationRecipientsFailedTotal.WithLabelValues("email"))
+			require.Equal(t, tc.wantCount, got)
+		})
+	}
+}
+
 func TestRoutingStage(t *testing.T) {
 	var (
 		alerts1 = []*alert.Alert{alert.New(model.Alert{}, time.Time{}, false)}
