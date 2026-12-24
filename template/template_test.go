@@ -355,6 +355,11 @@ func TestTemplateExpansion(t *testing.T) {
 			exp:   "Abc",
 		},
 		{
+			title: "Template using title keeps the case of the other letters",
+			in:    `{{ "HTTP error on node-1" | title }}`,
+			exp:   "HTTP Error On Node-1",
+		},
+		{
 			title: "Template using TrimSpace",
 			in:    `{{ " a b c " | trimSpace }}`,
 			exp:   "a b c",
