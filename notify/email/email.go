@@ -122,7 +122,7 @@ func (n *Email) auth(mechs string) (smtp.Auth, error) {
 }
 
 // Notify implements the Notifier interface.
-func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVerdict {
+func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) (verdict notify.NotifyVerdict) {
 	var (
 		c       *smtp.Client
 		conn    net.Conn
@@ -239,10 +239,23 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 	if err != nil {
 		return notify.Unrecoverable(fmt.Errorf("parse 'to' addresses: %w", err), notify.DefaultReason)
 	}
+	var failedRecipients []string
+	defer func() {
+		if len(failedRecipients) > 0 {
+			verdict = verdict.WithFailedRecipients(failedRecipients...)
+		}
+	}()
 	for _, addr := range addrs {
 		if err = c.Rcpt(addr.Address); err != nil {
-			return notify.Retry(0, fmt.Errorf("send RCPT command: %w", err), notify.DefaultReason)
+			if !n.conf.SkipFailedRecipients || !isPermanentRecipientError(err) {
+				return notify.Retry(0, fmt.Errorf("send RCPT command: %w", err), notify.DefaultReason)
+			}
+			n.logger.Warn("Skipping recipient after permanent SMTP error", "recipient", addr.Address, "err", err)
+			failedRecipients = append(failedRecipients, addr.Address)
 		}
+	}
+	if len(failedRecipients) > 0 && len(failedRecipients) == len(addrs) {
+		return notify.Unrecoverable(fmt.Errorf("all recipients were rejected by the SMTP server: %w", err), notify.DefaultReason)
 	}
 
 	// Send the email headers and body.
@@ -379,6 +392,11 @@ func (n *Email) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVer
 
 	success = true
 	return notify.Success()
+}
+
+func isPermanentRecipientError(err error) bool {
+	var smtpErr *textproto.Error
+	return errors.As(err, &smtpErr) && smtpErr.Code/100 == 5
 }
 
 type loginAuth struct {

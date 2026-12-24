@@ -1096,6 +1096,13 @@ webhook_url_file: <filepath>
 # Allows a comma separated list of rfc5322 compliant email addresses.
 to: <tmpl_string>
 
+# Whether to skip recipients whose RCPT command fails with a permanent SMTP
+# error (5xx response) and continue sending to the remaining recipients.
+# Temporary errors (4xx response) still fail the notification so it can be
+# retried. If all recipients are rejected, the notification fails without
+# retrying.
+[ skip_failed_recipients: <boolean> | default = false ]
+
 # The sender's address.
 [ from: <tmpl_string> | default = global.smtp_from ]
 
