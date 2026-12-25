@@ -250,5 +250,10 @@ func ParseURL(s string) (*URL, error) {
 	if u.Host == "" {
 		return nil, errors.New("missing host for URL")
 	}
+	if port := u.Port(); port != "" {
+		if err := validatePort(port); err != nil {
+			return nil, err
+		}
+	}
 	return &URL{u}, nil
 }

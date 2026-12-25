@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strconv"
 )
 
 // HostPort represents a "host:port" network address.
@@ -44,6 +45,9 @@ func (hp *HostPort) UnmarshalYAML(unmarshal func(any) error) error {
 	if hp.Port == "" {
 		return fmt.Errorf("address %q: port cannot be empty", s)
 	}
+	if err := validatePort(hp.Port); err != nil {
+		return fmt.Errorf("address %q: %w", s, err)
+	}
 	return nil
 }
 
@@ -66,6 +70,9 @@ func (hp *HostPort) UnmarshalJSON(data []byte) error {
 	if hp.Port == "" {
 		return fmt.Errorf("address %q: port cannot be empty", s)
 	}
+	if err := validatePort(hp.Port); err != nil {
+		return fmt.Errorf("address %q: %w", s, err)
+	}
 	return nil
 }
 
@@ -84,4 +91,34 @@ func (hp HostPort) String() string {
 		return ""
 	}
 	return net.JoinHostPort(hp.Host, hp.Port)
+}
+
+// validatePort rejects numeric ports outside the valid TCP/UDP range.
+// Non-numeric ports are left alone, as they may be service names that
+// net.Dial resolves (e.g. "smtp").
+func validatePort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		// A purely numeric port that overflows int is out of range,
+		// not a service name.
+		digits := port
+		if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+			digits = digits[1:]
+		}
+		numeric := len(digits) > 0
+		for _, c := range digits {
+			if c < '0' || c > '9' {
+				numeric = false
+				break
+			}
+		}
+		if numeric {
+			return fmt.Errorf("port %s out of range", port)
+		}
+		return nil
+	}
+	if n < 1 || n > 65535 {
+		return fmt.Errorf("port %d out of range", n)
+	}
+	return nil
 }
