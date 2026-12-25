@@ -2212,8 +2212,9 @@ endpoint: <string>
 # The HTTP client's configuration.
 [ tls_config: <tls_config> ]
 
-# Custom headers to be sent with the traces. Only the first value of each
-# header is sent, and reading values from files is not supported here.
+# Custom headers to be sent with the traces. Only one value per header is sent:
+# the first of `values`, or the first of `secrets` if `values` is empty. Reading
+# values from `files` is not supported here.
 [ headers:
   [ <http_header> ] ]
 
