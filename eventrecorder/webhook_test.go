@@ -353,6 +353,19 @@ func TestWebhookOutput_DropsAfterMaxRetries(t *testing.T) {
 	require.Equal(t, int64(2), attempts.Load())
 }
 
+func TestWebhookOutput_BackoffIsCapped(t *testing.T) {
+	wo := &WebhookOutput{
+		retryBackoff: defaultWebhookRetryBackoff,
+		maxBackoff:   defaultWebhookMaxBackoff,
+	}
+	require.Equal(t, 500*time.Millisecond, wo.backoff(0))
+	require.Equal(t, 4*time.Second, wo.backoff(3))
+	// 500ms << 35 overflows int64; the delay must stay at the cap.
+	for _, attempt := range []int{6, 35, 63, 64, 100} {
+		require.Equal(t, defaultWebhookMaxBackoff, wo.backoff(attempt), "attempt %d", attempt)
+	}
+}
+
 func TestWebhookOutput_LogsDoNotIncludeURL(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	secretURL := srv.URL + "/private-stream-id"
