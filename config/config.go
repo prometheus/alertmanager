@@ -836,7 +836,15 @@ type GlobalConfig struct {
 func (c *GlobalConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	*c = DefaultGlobalConfig()
 	type plain GlobalConfig
-	return unmarshal((*plain)(c))
+	if err := unmarshal((*plain)(c)); err != nil {
+		return err
+	}
+	// Restore the default when http_config is empty or null in YAML.
+	if c.HTTPConfig == nil {
+		defaultHTTPConfig := commoncfg.DefaultHTTPClientConfig
+		c.HTTPConfig = &defaultHTTPConfig
+	}
+	return nil
 }
 
 // A Route is a node that contains definitions of how to handle alerts.
