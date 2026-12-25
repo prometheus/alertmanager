@@ -416,9 +416,8 @@ func (wo *WebhookOutput) postWithRetry(data []byte) {
 		}
 		wo.logger.Warn("Event recorder HTTP output POST failed", "output", wo.name, "attempt", attempt+1)
 		if attempt < wo.maxRetries-1 {
-			backoff := min(wo.retryBackoff<<attempt, wo.maxBackoff)
 			select {
-			case <-time.After(backoff):
+			case <-time.After(wo.backoff(attempt)):
 			case <-wo.cancel:
 				wo.logger.Warn("Event recorder webhook shutdown during retry backoff, dropping event", "output", wo.name)
 				return
@@ -426,6 +425,17 @@ func (wo *WebhookOutput) postWithRetry(data []byte) {
 		}
 	}
 	wo.logger.Error("Event recorder HTTP output POST failed after retries, dropping event", "output", wo.name, "retries", wo.maxRetries)
+}
+
+// backoff returns the delay after the given zero-based attempt failed:
+// retryBackoff * 2^attempt, capped at maxBackoff.
+func (wo *WebhookOutput) backoff(attempt int) time.Duration {
+	// Compare before shifting: retryBackoff<<attempt overflows int64 for
+	// large attempts and would wrap to a negative or zero delay.
+	if attempt >= 63 || wo.retryBackoff > wo.maxBackoff>>attempt {
+		return wo.maxBackoff
+	}
+	return wo.retryBackoff << attempt
 }
 
 func (wo *WebhookOutput) post(data []byte) error {
