@@ -188,6 +188,8 @@ func TestUnmarshalInvalidURL(t *testing.T) {
 		[]byte(`"://example.com"`),
 		[]byte(`"http:example.com"`),
 		[]byte(`"telnet://example.com"`),
+		[]byte(`"http://example.com:0"`),
+		[]byte(`"http://example.com:65536"`),
 	} {
 		var u URL
 
