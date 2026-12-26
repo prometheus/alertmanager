@@ -388,16 +388,21 @@ receivers:
 
 	am := amc.Members()[0]
 
-	// Create file with invalid JSON
-	tmpDir := t.TempDir()
-	invalidFile := tmpDir + "/invalid.json"
-	err := os.WriteFile(invalidFile, []byte(`[{"broken": "json"`), 0o644)
-	require.NoError(t, err)
+	for name, input := range map[string]string{
+		"incomplete silence":      `[{"broken": "json"`,
+		"missing closing bracket": `[`,
+		"mismatched delimiter":    `[}`,
+		"object instead of array": `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalidFile := t.TempDir() + "/invalid.json"
+			require.NoError(t, os.WriteFile(invalidFile, []byte(input), 0o644))
 
-	// Try to import - should fail
-	out, err := am.ImportSilences(invalidFile)
-	require.Error(t, err, "import should fail with invalid JSON")
-	require.Contains(t, string(out), "couldn't unmarshal", "error message should mention JSON parsing")
+			out, err := am.ImportSilences(invalidFile)
+			require.Error(t, err)
+			require.Contains(t, string(out), "couldn't unmarshal")
+		})
+	}
 }
 
 func TestSilenceImportInvalidSilence(t *testing.T) {
