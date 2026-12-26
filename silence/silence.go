@@ -184,23 +184,46 @@ func (s *Silences) toMeshSilence(sil *pb.Silence) *pb.MeshSilence {
 }
 
 func (s *Silences) setSilence(msil *pb.MeshSilence, now time.Time) (changed, added bool, err error) {
-	changed, added, expiryOnly := s.st.merge(msil, now)
-	if !changed {
+	if msil.ExpiresAt.AsTime().Before(now) {
 		return false, false, nil
 	}
-	out := msil
-	if expiryOnly {
-		out = s.st[msil.Silence.Id]
+	var (
+		candidate  *pb.MeshSilence
+		expiryOnly bool
+	)
+	if prev, ok := s.st[msil.Silence.Id]; !ok || prev.Silence.UpdatedAt.AsTime().Before(msil.Silence.UpdatedAt.AsTime()) {
+		candidate = &pb.MeshSilence{
+			Silence:   msil.Silence,
+			ExpiresAt: msil.ExpiresAt,
+		}
+		if ok {
+			keepLaterExpiry(prev, candidate)
+		}
+	} else if msil.ExpiresAt.AsTime().After(prev.ExpiresAt.AsTime()) {
+		candidate = &pb.MeshSilence{
+			Silence:   prev.Silence,
+			ExpiresAt: msil.ExpiresAt,
+		}
+		if err := s.checkSizeLimits(candidate); err != nil {
+			return false, false, err
+		}
+		expiryOnly = true
+	} else {
+		return false, false, nil
 	}
-	b, err := marshalMeshSilence(out)
+
+	b, err := marshalMeshSilence(candidate)
 	if err != nil {
 		return false, false, err
 	}
+	changed, added, _ = s.st.merge(msil, now)
 	if added {
 		s.indexSilence(msil.Silence)
 		s.updateSizeMetrics()
 	}
-	s.broadcast(b)
+	if changed {
+		s.broadcast(b)
+	}
 	if expiryOnly {
 		return false, false, nil
 	}
