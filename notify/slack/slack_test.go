@@ -601,6 +601,16 @@ func TestUpdateMessageURL(t *testing.T) {
 			want:    "https://proxy.example.com/chat.update",
 		},
 		{
+			name:    "custom proxy with escaped prefix and escaped endpoint",
+			postURL: "https://proxy.example/tenant%2Fkey/chat%2EpostMessage",
+			want:    "https://proxy.example/tenant%2Fkey/chat.update",
+		},
+		{
+			name:    "custom proxy with escaped separator before endpoint",
+			postURL: "https://proxy.example/tenant%2Fkey%2Fchat.postMessage",
+			want:    "https://proxy.example/tenant%2Fkey/chat.update",
+		},
+		{
 			name:    "webhook URL returns error",
 			postURL: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
 			wantErr: true,

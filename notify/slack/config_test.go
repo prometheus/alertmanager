@@ -384,7 +384,7 @@ post_updates_to_thread: true
 api_url: 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX'
 update_message: true
 `,
-			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+			expectedErr: "update_message can only be used with bot tokens. api_url path must end with /chat.postMessage",
 		},
 		{
 			name: "webhook URL with post_updates_to_thread",
@@ -392,7 +392,7 @@ update_message: true
 api_url: 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX'
 post_updates_to_thread: true
 `,
-			expectedErr: "post_updates_to_thread can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+			expectedErr: "post_updates_to_thread can only be used with bot tokens. api_url path must end with /chat.postMessage",
 		},
 		{
 			name: "custom URL with invalid method path",
@@ -400,7 +400,7 @@ post_updates_to_thread: true
 api_url: 'https://slack-proxy.example.com/api/other'
 update_message: true
 `,
-			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+			expectedErr: "update_message can only be used with bot tokens. api_url path must end with /chat.postMessage",
 		},
 		{
 			name: "custom URL with non-segment chat.postMessage suffix",
@@ -408,7 +408,7 @@ update_message: true
 api_url: 'https://slack-proxy.example.com/not-chat.postMessage'
 update_message: true
 `,
-			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+			expectedErr: "update_message can only be used with bot tokens. api_url path must end with /chat.postMessage",
 		},
 		{
 			name: "api_url_file with update_message",

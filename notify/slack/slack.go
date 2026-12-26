@@ -306,8 +306,37 @@ func updateMessageURL(postURL string) (string, error) {
 		return "", errors.New("cannot derive chat.update URL: api_url path must end with " + postMessagePathSuffix)
 	}
 	parsed.Path = strings.TrimSuffix(parsed.Path, postMessagePathSuffix) + updateMessagePathSuffix
-	if parsed.RawPath != "" && strings.HasSuffix(parsed.RawPath, postMessagePathSuffix) {
-		parsed.RawPath = strings.TrimSuffix(parsed.RawPath, postMessagePathSuffix) + updateMessagePathSuffix
+	if parsed.RawPath != "" {
+		if prefix, ok := trimRawPathSuffix(parsed.RawPath, postMessagePathSuffix); ok {
+			parsed.RawPath = prefix + updateMessagePathSuffix
+		} else {
+			parsed.RawPath = ""
+		}
 	}
 	return parsed.String(), nil
+}
+
+// trimRawPathSuffix strips an ASCII suffix from a percent-encoded URL RawPath
+// while preserving any escaped characters in the prefix.
+func trimRawPathSuffix(rawPath, suffix string) (string, bool) {
+	i, j := len(rawPath), len(suffix)
+	for j > 0 {
+		if i == 0 {
+			return "", false
+		}
+		j--
+		if i >= 3 && rawPath[i-3] == '%' {
+			b, err := url.PathUnescape(rawPath[i-3 : i])
+			if err != nil || len(b) != 1 || b[0] != suffix[j] {
+				return "", false
+			}
+			i -= 3
+			continue
+		}
+		if rawPath[i-1] != suffix[j] {
+			return "", false
+		}
+		i--
+	}
+	return rawPath[:i], true
 }

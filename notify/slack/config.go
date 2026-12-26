@@ -240,7 +240,7 @@ func validateBotTokenAPIURL(option string, enabled bool, apiURL *amcommoncfg.Sec
 		return errors.New(option + " can't be used with api_url_file")
 	}
 	if apiURL != nil && (apiURL.URL == nil || !strings.HasSuffix(apiURL.Path, postMessagePathSuffix)) {
-		return errors.New(option + " can only be used with bot tokens. api_url must be set to " + PostMessageURL)
+		return errors.New(option + " can only be used with bot tokens. api_url path must end with " + postMessagePathSuffix)
 	}
 
 	return nil
