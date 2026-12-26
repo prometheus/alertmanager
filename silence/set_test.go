@@ -302,7 +302,9 @@ func TestSilenceSet(t *testing.T) {
 					UpdatedAt: timestamppb.New(start6),
 					Comment:   "c",
 				},
-				ExpiresAt: timestamppb.New(start6.Add(s.retention)),
+				// Keep the later ExpiresAt from sil5 so stale peers cannot
+				// resurrect the replaced silence after GC.
+				ExpiresAt: timestamppb.New(start5.Add(100*time.Minute + s.retention)),
 			},
 			sil6.Id: &pb.MeshSilence{
 				Silence: &pb.Silence{

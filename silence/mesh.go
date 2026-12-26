@@ -94,10 +94,23 @@ func (s state) merge(e *pb.MeshSilence, now time.Time) (bool, bool) {
 
 	prev, ok := s[id]
 	if !ok || prev.Silence.UpdatedAt.AsTime().Before(e.Silence.UpdatedAt.AsTime()) {
+		if ok {
+			keepLaterExpiry(prev, e)
+		}
 		s[id] = e
 		return true, !ok
 	}
 	return false, false
+}
+
+// keepLaterExpiry ensures an update that shortens a silence (such as an expiry
+// or an earlier EndsAt) keeps the previous version's ExpiresAt so it is not
+// garbage collected before a stale peer's copy expires. Otherwise the older
+// version could be merged back in as a new active silence.
+func keepLaterExpiry(prev, e *pb.MeshSilence) {
+	if prev.ExpiresAt.AsTime().After(e.ExpiresAt.AsTime()) {
+		e.ExpiresAt = prev.ExpiresAt
+	}
 }
 
 func (s state) MarshalBinary() ([]byte, error) {

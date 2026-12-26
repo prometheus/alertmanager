@@ -16,8 +16,10 @@ package silence
 import (
 	"bytes"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -522,4 +524,83 @@ func TestStateDecodingError(t *testing.T) {
 
 	_, err = decodeState(bytes.NewReader(msg))
 	require.Equal(t, ErrInvalidState, err)
+}
+
+func TestUpdateEndingEarlierOutlivesStaleReplica(t *testing.T) {
+	const retention = time.Minute
+
+	cases := []struct {
+		name   string
+		update func(t *testing.T, s *Silences, sil *pb.Silence)
+	}{
+		{
+			name: "expire",
+			update: func(t *testing.T, s *Silences, sil *pb.Silence) {
+				require.NoError(t, s.Expire(t.Context(), sil.Id))
+			},
+		},
+		{
+			name: "shorten endsAt",
+			update: func(t *testing.T, s *Silences, sil *pb.Silence) {
+				shortened := cloneSilence(sil)
+				shortened.EndsAt = timestamppb.New(s.nowUTC().Add(time.Second))
+				require.NoError(t, s.Set(t.Context(), shortened))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, err := New(Options{
+					Metrics:   prometheus.NewRegistry(),
+					Retention: retention,
+				})
+				require.NoError(t, err)
+
+				var lastBroadcast []byte
+				s.SetBroadcast(func(b []byte) {
+					lastBroadcast = append([]byte(nil), b...)
+				})
+
+				now := s.nowUTC()
+				sil := &pb.Silence{
+					MatcherSets: []*pb.MatcherSet{{
+						Matchers: []*pb.Matcher{{Name: "alertname", Pattern: "A", Type: pb.Matcher_EQUAL}},
+					}},
+					StartsAt: timestamppb.New(now),
+					EndsAt:   timestamppb.New(now.Add(time.Hour)),
+				}
+				require.NoError(t, s.Set(t.Context(), sil))
+				origExpiresAt := s.st[sil.Id].ExpiresAt.AsTime()
+
+				// Snapshot what a stale replica holds before the update.
+				staleState, err := s.st.MarshalBinary()
+				require.NoError(t, err)
+
+				// Ensure the update has a strictly later UpdatedAt than creation.
+				time.Sleep(time.Second)
+				tc.update(t, s, sil)
+
+				// Both local state and the broadcast payload must retain the original ExpiresAt.
+				require.Equal(t, origExpiresAt, s.st[sil.Id].ExpiresAt.AsTime())
+				broadcastState, err := decodeState(bytes.NewReader(lastBroadcast))
+				require.NoError(t, err)
+				require.Equal(t, origExpiresAt, broadcastState[sil.Id].ExpiresAt.AsTime())
+
+				// Wait past 2*retention (well after the shortened expiry's retention,
+				// but before the original EndsAt + retention) and run GC.
+				time.Sleep(2 * retention)
+				n, err := s.GC()
+				require.NoError(t, err)
+				require.Equal(t, 0, n)
+
+				// Merging the stale replica back must not resurrect the old active silence.
+				require.NoError(t, s.Merge(staleState))
+				got, err := s.QueryOne(t.Context(), QIDs(sil.Id))
+				require.NoError(t, err)
+				require.Equal(t, SilenceStateExpired, StateFromProtoAt(got, s.nowUTC()))
+			})
+		})
+	}
 }

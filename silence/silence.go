@@ -184,6 +184,11 @@ func (s *Silences) toMeshSilence(sil *pb.Silence) *pb.MeshSilence {
 }
 
 func (s *Silences) setSilence(msil *pb.MeshSilence, now time.Time) (changed, added bool, err error) {
+	// Keep the later ExpiresAt before marshalling so peers receive the same
+	// expiry that merge retains.
+	if prev, ok := s.st[msil.Silence.Id]; ok {
+		keepLaterExpiry(prev, msil)
+	}
 	b, err := marshalMeshSilence(msil)
 	if err != nil {
 		return false, false, err
