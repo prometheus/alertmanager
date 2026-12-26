@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/alertmanager/api/v2/models"
 	"github.com/prometheus/alertmanager/config"
@@ -60,5 +61,45 @@ func TestRoutingTest(t *testing.T) {
 			t.Fatalf("%v", err)
 		}
 		fmt.Println("  OK")
+	}
+}
+
+func TestRoutingTestAt(t *testing.T) {
+	cfg, err := config.LoadFile("testdata/conf.routing-time.yml")
+	if err != nil {
+		t.Fatalf("failed to load test configuration: %v", err)
+	}
+	mainRoute := dispatch.NewRoute(cfg.Route, nil)
+	intervener := timeIntervalsFromConfig(cfg)
+
+	tests := []struct {
+		name          string
+		at            string
+		wantReceivers []string
+		wantNotes     int
+	}{
+		{name: "weekday office hours", at: "2026-01-05T10:00:00Z", wantReceivers: []string{"db-pager", "db-office"}},
+		{name: "weekday night", at: "2026-01-05T22:00:00Z", wantReceivers: []string{"db-pager"}, wantNotes: 1},
+		{name: "saturday office hours", at: "2026-01-03T10:00:00Z", wantReceivers: nil, wantNotes: 2},
+		{name: "friday early morning", at: "2026-01-02T08:00:00Z", wantReceivers: []string{"db-pager"}, wantNotes: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			at, err := time.Parse(time.RFC3339, test.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ls := models.LabelSet{"team": "db"}
+			got, notes, err := resolveAlertReceiversAt(mainRoute, &ls, intervener, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(test.wantReceivers, got) {
+				t.Fatalf("unexpected receivers want: %v, got: %v", test.wantReceivers, got)
+			}
+			if len(notes) != test.wantNotes {
+				t.Fatalf("unexpected notes want: %d, got: %v", test.wantNotes, notes)
+			}
+		})
 	}
 }
