@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/notify/test"
+	"github.com/prometheus/alertmanager/template"
 )
 
 func TestIncidentIORetry(t *testing.T) {
@@ -353,7 +355,7 @@ func TestIncidentIOPayloadTruncation(t *testing.T) {
 		Version:         "1",
 		Data:            data,
 		GroupKey:        "test-group",
-		TruncatedAlerts: 0,
+		TruncatedAlerts: 1,
 	}
 
 	// Test encoding with truncation
@@ -368,8 +370,41 @@ func TestIncidentIOPayloadTruncation(t *testing.T) {
 	err = json.NewDecoder(&buf).Decode(&decodedMsg)
 	require.NoError(t, err)
 
-	// Check that all but the first alert was dropped
+	// Check that all but the first alert was dropped.
 	require.Len(t, decodedMsg.Alerts, 1, "Only the first alert should be included after truncation")
+	require.EqualValues(t, 10, decodedMsg.TruncatedAlerts)
+}
+
+func TestIncidentIOEncodeMessageEmptyAlertsExceedingLimit(t *testing.T) {
+	t.Parallel()
+
+	notifier, err := New(
+		&IncidentioConfig{
+			URL:              &amcommoncfg.URL{URL: &url.URL{Scheme: "https", Host: "example.com"}},
+			HTTPConfig:       &commoncfg.HTTPClientConfig{},
+			AlertSourceToken: "test-token",
+		},
+		test.CreateTmpl(t),
+		promslog.NewNopLogger(),
+	)
+	require.NoError(t, err)
+
+	msg := &Message{
+		Version:  "1",
+		Data:     &template.Data{},
+		GroupKey: "test-group",
+		Metadata: map[string]string{
+			"payload": strings.Repeat("a", maxPayloadSize+1024),
+		},
+	}
+
+	buf, err := notifier.encodeMessage(msg)
+	require.NoError(t, err)
+
+	var decodedMsg Message
+	require.NoError(t, json.NewDecoder(&buf).Decode(&decodedMsg))
+	require.Empty(t, decodedMsg.Alerts)
+	require.EqualValues(t, 0, decodedMsg.TruncatedAlerts)
 }
 
 func TestIncidentIOPayloadTruncationWithLabelTruncation(t *testing.T) {

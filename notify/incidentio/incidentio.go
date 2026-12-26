@@ -122,24 +122,27 @@ func (n *Notifier) encodeMessage(msg *Message) (bytes.Buffer, error) {
 
 	originalSize := buf.Len()
 
-	// Drop all but the first alert in the message. For most use cases, a single
-	// alert will be created in incident.io for the group, so including more than
-	// one alert in that group is useful but non-essential.
-	msg.Alerts = msg.Alerts[:1]
+	if len(msg.Alerts) > 1 {
+		// Drop all but the first alert in the message. For most use cases, a single
+		// alert will be created in incident.io for the group, so including more than
+		// one alert in that group is useful but non-essential.
+		msg.TruncatedAlerts += uint64(len(msg.Alerts) - 1)
+		msg.Alerts = msg.Alerts[:1]
 
-	// Re-encode after annotation truncation
-	buf.Reset()
-	if err := json.NewEncoder(&buf).Encode(msg); err != nil {
-		return buf, fmt.Errorf("failed to encode incident.io message after annotation truncation: %w", err)
-	}
+		// Re-encode after annotation truncation.
+		buf.Reset()
+		if err := json.NewEncoder(&buf).Encode(msg); err != nil {
+			return buf, fmt.Errorf("failed to encode incident.io message after annotation truncation: %w", err)
+		}
 
-	if buf.Len() <= maxPayloadSize {
-		n.logger.Warn("Truncated alert content due to incident.io payload size limit",
-			"original_size", originalSize,
-			"final_size", buf.Len(),
-			"max_size", maxPayloadSize)
+		if buf.Len() <= maxPayloadSize {
+			n.logger.Warn("Truncated alert content due to incident.io payload size limit",
+				"original_size", originalSize,
+				"final_size", buf.Len(),
+				"max_size", maxPayloadSize)
 
-		return buf, nil
+			return buf, nil
+		}
 	}
 
 	// Still attempt to send the message even if it exceeds the limit, but log an
