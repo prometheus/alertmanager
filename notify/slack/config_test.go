@@ -331,3 +331,109 @@ actions:
 		}
 	}
 }
+
+func TestSlackUpdateMessageAPIURLValidation(t *testing.T) {
+	tests := []struct {
+		name        string
+		in          string
+		expectedErr string
+	}{
+		{
+			name: "default slack.com postMessage URL with update_message",
+			in: `
+api_url: 'https://slack.com/api/chat.postMessage'
+update_message: true
+`,
+			expectedErr: "",
+		},
+		{
+			name: "custom proxy API URL with update_message",
+			in: `
+api_url: 'https://slack-proxy.example.com/api/chat.postMessage'
+update_message: true
+`,
+			expectedErr: "",
+		},
+		{
+			name: "custom proxy API URL with path prefix and port",
+			in: `
+api_url: 'https://proxy.internal:8443/slack/api/chat.postMessage'
+update_message: true
+`,
+			expectedErr: "",
+		},
+		{
+			name: "custom proxy API URL at root path",
+			in: `
+api_url: 'https://slack-proxy.example.com/chat.postMessage'
+update_message: true
+`,
+			expectedErr: "",
+		},
+		{
+			name: "custom proxy API URL with post_updates_to_thread",
+			in: `
+api_url: 'https://slack-proxy.example.com/api/chat.postMessage'
+post_updates_to_thread: true
+`,
+			expectedErr: "",
+		},
+		{
+			name: "webhook URL with update_message",
+			in: `
+api_url: 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX'
+update_message: true
+`,
+			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+		},
+		{
+			name: "webhook URL with post_updates_to_thread",
+			in: `
+api_url: 'https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX'
+post_updates_to_thread: true
+`,
+			expectedErr: "post_updates_to_thread can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+		},
+		{
+			name: "custom URL with invalid method path",
+			in: `
+api_url: 'https://slack-proxy.example.com/api/other'
+update_message: true
+`,
+			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+		},
+		{
+			name: "custom URL with non-segment chat.postMessage suffix",
+			in: `
+api_url: 'https://slack-proxy.example.com/not-chat.postMessage'
+update_message: true
+`,
+			expectedErr: "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage",
+		},
+		{
+			name: "api_url_file with update_message",
+			in: `
+api_url_file: /slack_url
+update_message: true
+`,
+			expectedErr: "update_message can't be used with api_url_file",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg SlackConfig
+			err := yaml.UnmarshalStrict([]byte(tt.in), &cfg)
+
+			if tt.expectedErr == "" && err != nil {
+				t.Fatalf("\nerror returned when none expected, error:\n%v", err)
+			}
+			if tt.expectedErr != "" && err == nil {
+				t.Fatalf("\nno error returned, expected:\n%v", tt.expectedErr)
+			}
+			if err != nil && err.Error() != tt.expectedErr {
+				t.Errorf("\nexpected:\n%v\ngot:\n%v", tt.expectedErr, err.Error())
+			}
+		})
+	}
+}

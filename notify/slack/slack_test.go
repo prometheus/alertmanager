@@ -572,3 +572,110 @@ func TestSlackPostUpdatesToThread(t *testing.T) {
 		require.Equal(t, "4.000", reqs[1].body["thread_ts"])
 	})
 }
+
+func TestUpdateMessageURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		postURL string
+		want    string
+		wantErr bool
+	}{
+		{
+			name:    "default slack URL",
+			postURL: "https://slack.com/api/chat.postMessage",
+			want:    "https://slack.com/api/chat.update",
+		},
+		{
+			name:    "custom proxy host",
+			postURL: "https://slack-proxy.internal/api/chat.postMessage",
+			want:    "https://slack-proxy.internal/api/chat.update",
+		},
+		{
+			name:    "custom proxy with port, path prefix, and query",
+			postURL: "https://proxy.example.com:8443/slack/api/chat.postMessage?env=prod",
+			want:    "https://proxy.example.com:8443/slack/api/chat.update?env=prod",
+		},
+		{
+			name:    "custom proxy with root chat.postMessage path",
+			postURL: "https://proxy.example.com/chat.postMessage",
+			want:    "https://proxy.example.com/chat.update",
+		},
+		{
+			name:    "webhook URL returns error",
+			postURL: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := updateMessageURL(tt.postURL)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSlackUpdateMessageCustomAPIURL(t *testing.T) {
+	type capturedRequest struct {
+		url  string
+		body map[string]any
+	}
+
+	customPostURL := "https://slack-proxy.example.com:8443/slack/api/chat.postMessage"
+	customUpdateURL := "https://slack-proxy.example.com:8443/slack/api/chat.update"
+
+	u, err := url.Parse(customPostURL)
+	require.NoError(t, err)
+
+	conf := &SlackConfig{
+		APIURL:              &amcommoncfg.SecretURL{URL: u},
+		Channel:             "#test-channel",
+		HTTPConfig:          &commoncfg.HTTPClientConfig{},
+		UpdateMessage:       true,
+		PostUpdatesToThread: true,
+	}
+	require.NoError(t, conf.Validate())
+
+	tmpl, err := template.FromGlobs([]string{})
+	require.NoError(t, err)
+	tmpl.ExternalURL = u
+
+	notifier, err := New(conf, tmpl, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	var captured []capturedRequest
+	notifier.postJSONFunc = func(ctx context.Context, client *http.Client, reqURL string, body io.Reader) (*http.Response, error) {
+		var decoded map[string]any
+		require.NoError(t, json.NewDecoder(body).Decode(&decoded))
+		captured = append(captured, capturedRequest{url: reqURL, body: decoded})
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"ok": true, "channel": "C123", "ts": "111.222"}`)),
+		}, nil
+	}
+
+	store := nflog.NewStore(nil)
+	ctx := notify.WithNflogStore(notify.WithGroupKey(context.Background(), "test-group-key"), store)
+
+	// First notification posts to custom chat.postMessage URL.
+	require.NoError(t, notifier.Notify(ctx).Err())
+	require.Len(t, captured, 1)
+	require.Equal(t, customPostURL, captured[0].url)
+
+	// Subsequent notification updates via derived custom chat.update URL and posts thread reply to custom chat.postMessage URL.
+	captured = nil
+	require.NoError(t, notifier.Notify(ctx).Err())
+	require.Len(t, captured, 2)
+	require.Equal(t, customUpdateURL, captured[0].url)
+	require.Equal(t, "111.222", captured[0].body["ts"])
+	require.Equal(t, "C123", captured[0].body["channel"])
+	require.Equal(t, customPostURL, captured[1].url)
+	require.Equal(t, "111.222", captured[1].body["thread_ts"])
+	require.Equal(t, "C123", captured[1].body["channel"])
+}

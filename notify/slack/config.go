@@ -15,6 +15,7 @@ package slack
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -216,6 +217,11 @@ func (c *SlackConfig) Validate() error {
 // PostMessageURL is Slack's chat.postMessage endpoint.
 const PostMessageURL = "https://slack.com/api/chat.postMessage"
 
+const (
+	postMessagePathSuffix   = "/chat.postMessage"
+	updateMessagePathSuffix = "/chat.update"
+)
+
 // ValidateUpdateMessageAPIURL validates the api url used by update_message.
 func ValidateUpdateMessageAPIURL(updateMessage bool, apiURL *amcommoncfg.SecretURL, apiURLFile string) error {
 	return validateBotTokenAPIURL("update_message", updateMessage, apiURL, apiURLFile)
@@ -233,7 +239,7 @@ func validateBotTokenAPIURL(option string, enabled bool, apiURL *amcommoncfg.Sec
 	if apiURL == nil && apiURLFile != "" {
 		return errors.New(option + " can't be used with api_url_file")
 	}
-	if apiURL != nil && apiURL.String() != PostMessageURL {
+	if apiURL != nil && (apiURL.URL == nil || !strings.HasSuffix(apiURL.Path, postMessagePathSuffix)) {
 		return errors.New(option + " can only be used with bot tokens. api_url must be set to " + PostMessageURL)
 	}
 

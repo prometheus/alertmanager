@@ -17,10 +17,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -193,8 +195,12 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	// Requests targeting the initial message get no store, so its identifiers are never overwritten.
 	if n.conf.UpdateMessage {
 		logger.Debug("updating previously sent message", "threadTs", threadTs, "channelId", channelId)
+		updateURL, err := updateMessageURL(u)
+		if err != nil {
+			return notify.Unrecoverable(err, notify.DefaultReason)
+		}
 		updateReq := &request{message: msg, Channel: channelId, Timestamp: threadTs}
-		if verdict := n.postRequest(ctx, "https://slack.com/api/chat.update", updateReq, nil); verdict.Err() != nil {
+		if verdict := n.postRequest(ctx, updateURL, updateReq, nil); verdict.Err() != nil {
 			return verdict
 		}
 	}
@@ -287,4 +293,21 @@ func checkTextResponseError(body []byte) (bool, error) {
 		return false, fmt.Errorf("received an error response from Slack: %s", string(body))
 	}
 	return false, nil
+}
+
+// updateMessageURL derives Slack's chat.update endpoint from a chat.postMessage API URL,
+// preserving custom hosts, ports, base paths, and query parameters.
+func updateMessageURL(postURL string) (string, error) {
+	parsed, err := url.Parse(postURL)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasSuffix(parsed.Path, postMessagePathSuffix) {
+		return "", errors.New("cannot derive chat.update URL: api_url path must end with " + postMessagePathSuffix)
+	}
+	parsed.Path = strings.TrimSuffix(parsed.Path, postMessagePathSuffix) + updateMessagePathSuffix
+	if parsed.RawPath != "" && strings.HasSuffix(parsed.RawPath, postMessagePathSuffix) {
+		parsed.RawPath = strings.TrimSuffix(parsed.RawPath, postMessagePathSuffix) + updateMessagePathSuffix
+	}
+	return parsed.String(), nil
 }
