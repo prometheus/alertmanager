@@ -604,3 +604,51 @@ func TestUpdateEndingEarlierOutlivesStaleReplica(t *testing.T) {
 		})
 	}
 }
+
+func TestExpiryOnlyUpdateBroadcastsStoredContent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const retention = time.Minute
+		s, err := New(Options{
+			Metrics:   prometheus.NewRegistry(),
+			Retention: retention,
+		})
+		require.NoError(t, err)
+
+		var lastBroadcast []byte
+		s.SetBroadcast(func(b []byte) {
+			lastBroadcast = append([]byte(nil), b...)
+		})
+
+		now := s.nowUTC()
+		sil := &pb.Silence{
+			MatcherSets: []*pb.MatcherSet{{
+				Matchers: []*pb.Matcher{{Name: "alertname", Pattern: "A", Type: pb.Matcher_EQUAL}},
+			}},
+			StartsAt: timestamppb.New(now),
+			EndsAt:   timestamppb.New(now.Add(time.Hour)),
+			Comment:  "stored",
+		}
+		require.NoError(t, s.Set(t.Context(), sil))
+		storedUpdatedAt := s.st[sil.Id].Silence.UpdatedAt.AsTime()
+
+		// Simulate a newer remote version arriving before a local update with an older clock.
+		futureTime := now.Add(time.Minute)
+		s.st[sil.Id].Silence.UpdatedAt = timestamppb.New(futureTime)
+		storedUpdatedAt = futureTime
+
+		// Local Set with a later EndsAt but older UpdatedAt than stored state.
+		extended := cloneSilence(sil)
+		extended.Comment = "rejected"
+		extended.EndsAt = timestamppb.New(now.Add(2 * time.Hour))
+		time.Sleep(time.Second)
+		require.NoError(t, s.Set(t.Context(), extended))
+
+		// Broadcast must carry the stored content and UpdatedAt with the extended ExpiresAt.
+		broadcastState, err := decodeState(bytes.NewReader(lastBroadcast))
+		require.NoError(t, err)
+		got := broadcastState[sil.Id]
+		require.Equal(t, "stored", got.Silence.Comment)
+		require.Equal(t, storedUpdatedAt, got.Silence.UpdatedAt.AsTime())
+		require.Equal(t, extended.EndsAt.AsTime().Add(retention), got.ExpiresAt.AsTime())
+	})
+}

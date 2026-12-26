@@ -184,22 +184,25 @@ func (s *Silences) toMeshSilence(sil *pb.Silence) *pb.MeshSilence {
 }
 
 func (s *Silences) setSilence(msil *pb.MeshSilence, now time.Time) (changed, added bool, err error) {
-	// Keep the later ExpiresAt before marshalling so peers receive the same
-	// expiry that merge retains.
-	if prev, ok := s.st[msil.Silence.Id]; ok {
-		keepLaterExpiry(prev, msil)
+	changed, added, expiryOnly := s.st.merge(msil, now)
+	if !changed {
+		return false, false, nil
 	}
-	b, err := marshalMeshSilence(msil)
+	out := msil
+	if expiryOnly {
+		out = s.st[msil.Silence.Id]
+	}
+	b, err := marshalMeshSilence(out)
 	if err != nil {
 		return false, false, err
 	}
-	changed, added = s.st.merge(msil, now)
 	if added {
 		s.indexSilence(msil.Silence)
 		s.updateSizeMetrics()
 	}
-	if changed {
-		s.broadcast(b)
+	s.broadcast(b)
+	if expiryOnly {
+		return false, false, nil
 	}
 	return changed, added, nil
 }
@@ -231,6 +234,9 @@ func (s *Silences) Set(ctx context.Context, sil *pb.Silence) error {
 	if ok && canUpdate(prev, sil, now) {
 		sil.UpdatedAt = timestamppb.New(now)
 		msil := s.toMeshSilence(sil)
+		if prevMesh, exists := s.st[sil.Id]; exists {
+			keepLaterExpiry(prevMesh, msil)
+		}
 		if err := s.checkSizeLimits(msil); err != nil {
 			return err
 		}

@@ -46,7 +46,7 @@ func (s *Silences) Merge(b []byte) error {
 	now := s.nowUTC()
 
 	for _, e := range st {
-		merged, added := s.st.merge(e, now)
+		merged, added, expiryOnly := s.st.merge(e, now)
 		if merged {
 			if added {
 				s.indexSilence(e.Silence)
@@ -56,7 +56,15 @@ func (s *Silences) Merge(b []byte) error {
 				// not oversized, gossip it to other nodes. We don't
 				// propagate oversized messages because they're sent to
 				// all nodes already.
-				s.broadcast(b)
+				out := b
+				if expiryOnly {
+					var err error
+					out, err = marshalMeshSilence(s.st[e.Silence.Id])
+					if err != nil {
+						return err
+					}
+				}
+				s.broadcast(out)
 				s.metrics.propagatedMessagesTotal.Inc()
 				s.logger.Debug("Gossiping new silence", "silence", e)
 			}
@@ -76,13 +84,13 @@ func (s *Silences) SetBroadcast(f func([]byte)) {
 
 type state map[string]*pb.MeshSilence
 
-// merge returns two bools: the first is true when merge caused a state change. The second
-// is true if that state change added a new silence. In other words, the second return is
-// true whenever a silence with a new ID has been added to the state as a result of merge.
-func (s state) merge(e *pb.MeshSilence, now time.Time) (bool, bool) {
+// merge returns three bools: changed is true when merge caused a state change,
+// added is true if that state change added a new silence ID, and expiryOnly is
+// true when only ExpiresAt was extended while keeping the existing silence content.
+func (s state) merge(e *pb.MeshSilence, now time.Time) (changed, added, expiryOnly bool) {
 	id := e.Silence.Id
 	if e.ExpiresAt.AsTime().Before(now) {
-		return false, false
+		return false, false, false
 	}
 	// Comments list was moved to a single comment. Apply upgrade
 	// on silences received from peers.
@@ -98,13 +106,13 @@ func (s state) merge(e *pb.MeshSilence, now time.Time) (bool, bool) {
 			keepLaterExpiry(prev, e)
 		}
 		s[id] = e
-		return true, !ok
+		return true, !ok, false
 	}
 	if e.ExpiresAt.AsTime().After(prev.ExpiresAt.AsTime()) {
 		prev.ExpiresAt = e.ExpiresAt
-		return true, false
+		return true, false, true
 	}
-	return false, false
+	return false, false, false
 }
 
 // keepLaterExpiry ensures an update that shortens a silence (such as an expiry
