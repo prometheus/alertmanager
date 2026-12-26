@@ -100,6 +100,10 @@ func (s state) merge(e *pb.MeshSilence, now time.Time) (bool, bool) {
 		s[id] = e
 		return true, !ok
 	}
+	if e.ExpiresAt.AsTime().After(prev.ExpiresAt.AsTime()) {
+		prev.ExpiresAt = e.ExpiresAt
+		return true, false
+	}
 	return false, false
 }
 
