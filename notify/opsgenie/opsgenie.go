@@ -32,8 +32,12 @@ import (
 	"github.com/prometheus/alertmanager/template"
 )
 
-// https://docs.opsgenie.com/docs/alert-api - 130 characters meaning runes.
-const maxMessageLenRunes = 130
+// https://docs.opsgenie.com/docs/alert-api - limits are in characters, meaning runes.
+const (
+	maxMessageLenRunes     = 130
+	maxDescriptionLenRunes = 15000
+	maxNoteLenRunes        = 25000
+)
 
 // Notifier implements a Notifier for OpsGenie notifications.
 type Notifier struct {
@@ -183,6 +187,16 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 			logger.Warn("Truncated message", "alert", key, "max_runes", maxMessageLenRunes)
 		}
 
+		description, truncated := notify.TruncateInRunes(tmpl(n.conf.Description), maxDescriptionLenRunes)
+		if truncated {
+			logger.Warn("Truncated description", "alert", key, "max_runes", maxDescriptionLenRunes)
+		}
+
+		note, truncated := notify.TruncateInRunes(tmpl(n.conf.Note), maxNoteLenRunes)
+		if truncated {
+			logger.Warn("Truncated note", "alert", key, "max_runes", maxNoteLenRunes)
+		}
+
 		createEndpointURL := n.conf.APIURL.Copy()
 		createEndpointURL.Path += "v2/alerts"
 
@@ -219,12 +233,12 @@ func (n *Notifier) createRequests(ctx context.Context, as ...*alert.Alert) ([]*h
 		msg := &opsGenieCreateMessage{
 			Alias:       alias,
 			Message:     message,
-			Description: tmpl(n.conf.Description),
+			Description: description,
 			Details:     details,
 			Source:      tmpl(n.conf.Source),
 			Responders:  responders,
 			Tags:        safeSplit(tmpl(n.conf.Tags), ","),
-			Note:        tmpl(n.conf.Note),
+			Note:        note,
 			Priority:    tmpl(n.conf.Priority),
 			Entity:      tmpl(n.conf.Entity),
 			Actions:     safeSplit(tmpl(n.conf.Actions), ","),
