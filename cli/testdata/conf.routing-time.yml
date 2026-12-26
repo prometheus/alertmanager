@@ -1,0 +1,30 @@
+route:
+  receiver: default
+  routes:
+    - match:
+        team: db
+      receiver: db-pager
+      mute_time_intervals:
+        - weekends
+      continue: true
+    - match:
+        team: db
+      receiver: db-office
+      active_time_intervals:
+        - office-hours
+
+time_intervals:
+  - name: weekends
+    time_intervals:
+      - weekdays: ['saturday', 'sunday']
+  - name: office-hours
+    time_intervals:
+      - weekdays: ['monday:friday']
+        times:
+          - start_time: '09:00'
+            end_time: '17:00'
+
+receivers:
+  - name: default
+  - name: db-pager
+  - name: db-office
