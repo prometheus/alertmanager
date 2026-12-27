@@ -45,6 +45,8 @@ view showConfirmationDialog silence =
             [ span [ class "mr-2" ] [ text "Matchers:" ]
             , div [ class "" ] (List.map matcherButton silence.matchers)
             ]
+        , div [ class "text-break" ] [ text ("Created by: " ++ silence.createdBy) ]
+        , div [ class "text-break" ] [ text ("Comment: " ++ silence.comment) ]
         , case silence.annotations of
             Just annotations ->
                 if Dict.isEmpty annotations then

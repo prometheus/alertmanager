@@ -27,7 +27,7 @@
     },
     "test-dependencies": {
         "direct": {
-            "elm-explorations/test": "1.0.0"
+            "elm-explorations/test": "1.2.2"
         },
         "indirect": {}
     }
