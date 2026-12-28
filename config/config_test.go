@@ -888,6 +888,10 @@ receivers:
 		expectedErr string // The unique error message expected for this integration
 	}{
 		{
+			integration: "apprise_configs",
+			expectedErr: "missing apprise config",
+		},
+		{
 			integration: "discord_configs",
 			expectedErr: "missing discord config",
 		},

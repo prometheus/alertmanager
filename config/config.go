@@ -32,6 +32,7 @@ import (
 	amcommoncfg "github.com/prometheus/alertmanager/config/common"
 	"github.com/prometheus/alertmanager/eventrecorder"
 	"github.com/prometheus/alertmanager/matcher/compat"
+	"github.com/prometheus/alertmanager/notify/apprise"
 	"github.com/prometheus/alertmanager/notify/discord"
 	"github.com/prometheus/alertmanager/notify/email"
 	"github.com/prometheus/alertmanager/notify/incidentio"
@@ -234,6 +235,9 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
 		for _, cfg := range receiver.MattermostConfigs {
+			cfg.HTTPConfig.SetDirectory(baseDir)
+		}
+		for _, cfg := range receiver.AppriseConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
 	}
@@ -673,6 +677,12 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 				mattermostCfg.WebhookURLFile = c.Global.MattermostWebhookURLFile
 			}
 		}
+		for _, appriseCfg := range rcv.AppriseConfigs {
+			if appriseCfg == nil {
+				return errors.New("missing apprise config")
+			}
+			appriseCfg.HTTPConfig = cmp.Or(appriseCfg.HTTPConfig, c.Global.HTTPConfig)
+		}
 
 		names[rcv.Name] = struct{}{}
 	}
@@ -982,6 +992,7 @@ type Receiver struct {
 	JiraConfigs       []*jira.JiraConfig             `yaml:"jira_configs,omitempty" json:"jira_configs,omitempty"`
 	RocketchatConfigs []*rocketchat.RocketchatConfig `yaml:"rocketchat_configs,omitempty" json:"rocketchat_configs,omitempty"`
 	MattermostConfigs []*mattermost.MattermostConfig `yaml:"mattermost_configs,omitempty" json:"mattermost_configs,omitempty"`
+	AppriseConfigs    []*apprise.AppriseConfig       `yaml:"apprise_configs,omitempty" json:"apprise_configs,omitempty"`
 }
 
 // UnmarshalYAML implements the yaml.Unmarshaler interface for Receiver.
