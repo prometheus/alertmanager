@@ -36,7 +36,7 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-// request holds what the fake Apprise API server received.
+// request holds what the fake Apprise Server received.
 type request struct {
 	method      string
 	path        string
@@ -46,7 +46,7 @@ type request struct {
 	msg         Message
 }
 
-// newServer starts a fake Apprise API server which replies with the given status and body.
+// newServer starts a fake Apprise Server which replies with the given status and body.
 func newServer(t *testing.T, status int, body string) (*url.URL, chan request) {
 	t.Helper()
 	received := make(chan request, 1)

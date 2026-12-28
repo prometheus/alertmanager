@@ -1000,6 +1000,30 @@ receivers:
 	require.True(t, configs[1].HTTPConfig.FollowRedirects)
 }
 
+func TestAppriseConfigIDFilePath(t *testing.T) {
+	config, err := Load(`
+route:
+  receiver: apprise
+receivers:
+- name: apprise
+  apprise_configs:
+  - url: https://apprise.example.com/
+    config_id_file: apprise-id
+  - url: https://apprise.example.com/
+    config_id_file: /secrets/apprise-id
+  - url: https://apprise.example.com/
+    config_id: my-config
+`)
+	require.NoError(t, err)
+	resolveFilepaths("/etc/alertmanager", config)
+
+	configs := config.Receivers[0].AppriseConfigs
+	require.Len(t, configs, 3)
+	require.Equal(t, "/etc/alertmanager/apprise-id", configs[0].ConfigIDFile)
+	require.Equal(t, "/secrets/apprise-id", configs[1].ConfigIDFile)
+	require.Empty(t, configs[2].ConfigIDFile)
+}
+
 func TestGlobalAndLocalHTTPConfig(t *testing.T) {
 	config, err := LoadFile("testdata/conf.http-config.good.yml")
 	if err != nil {

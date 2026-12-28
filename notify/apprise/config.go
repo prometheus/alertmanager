@@ -15,6 +15,7 @@ package apprise
 
 import (
 	"errors"
+	"strings"
 
 	commoncfg "github.com/prometheus/common/config"
 
@@ -32,16 +33,16 @@ var DefaultAppriseConfig = AppriseConfig{
 	Format:  "text",
 }
 
-// AppriseConfig configures notifications via an Apprise API server.
+// AppriseConfig configures notifications via Apprise.
 type AppriseConfig struct {
 	amcommoncfg.NotifierConfig `yaml:",inline" json:",inline"`
 
 	HTTPConfig *commoncfg.HTTPClientConfig `yaml:"http_config,omitempty" json:"http_config,omitempty"`
 
-	// URL is the base address of the Apprise API server.
+	// URL is the base address of the Apprise Server.
 	URL *amcommoncfg.SecretURL `yaml:"url,omitempty" json:"url,omitempty"`
 
-	// ConfigID is the ID of the configuration saved on the Apprise API server.
+	// ConfigID is the ID of the configuration saved on the Apprise Server.
 	ConfigID     commoncfg.Secret `yaml:"config_id,omitempty" json:"config_id,omitempty"`
 	ConfigIDFile string           `yaml:"config_id_file,omitempty" json:"config_id_file,omitempty"`
 
@@ -75,10 +76,20 @@ func (c *AppriseConfig) Validate() error {
 	if c.ConfigID != "" && c.ConfigIDFile != "" {
 		return errors.New("at most one of config_id & config_id_file must be configured")
 	}
+	if c.ConfigID != "" && !validConfigID(string(c.ConfigID)) {
+		return errors.New("config_id is empty or invalid")
+	}
 	if c.Format != "text" &&
 		c.Format != "markdown" &&
 		c.Format != "html" {
 		return errors.New("unknown format on apprise_config, must be text, markdown or html")
 	}
 	return nil
+}
+
+// validConfigID returns false for values which would change the address the
+// notification is sent to.
+func validConfigID(id string) bool {
+	id = strings.TrimSpace(id)
+	return id != "" && id != "." && id != ".."
 }

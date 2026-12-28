@@ -1053,7 +1053,7 @@ These settings allow configuring specific receiver integrations.
 
 ### `<apprise_config>`
 
-Apprise notifications are sent through a self-hosted [Apprise Server](https://github.com/caronc/apprise-api) server, which passes them on to [the services it supports](https://appriseit.com/services/).
+Apprise notifications are sent through a self-hosted [Apprise Server](https://github.com/caronc/apprise-api), which passes them on to [the services it supports](https://appriseit.com/services/).
 
 The services and their secrets are saved on the Apprise Server. If the (Apprise) server requires a login, set `basic_auth` in `http_config`.
 
@@ -1061,7 +1061,7 @@ The services and their secrets are saved on the Apprise Server. If the (Apprise)
 # Whether to notify about resolved alerts.
 [ send_resolved: <boolean> | default = true ]
 
-# The base URL of the Apprise API server, such as https://apprise.example.com/.
+# The base URL of the Apprise Server, such as https://apprise.example.com/.
 url: <secret>
 
 # The ID of the configuration saved on the Apprise Server.

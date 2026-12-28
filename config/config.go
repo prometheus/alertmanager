@@ -239,6 +239,7 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 		}
 		for _, cfg := range receiver.AppriseConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
+			cfg.ConfigIDFile = join(cfg.ConfigIDFile)
 		}
 	}
 

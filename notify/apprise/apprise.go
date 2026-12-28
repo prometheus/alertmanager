@@ -32,7 +32,7 @@ import (
 	"github.com/prometheus/alertmanager/template"
 )
 
-// Notifier implements a Notifier for Apprise API notifications.
+// Notifier implements a Notifier for Apprise notifications.
 type Notifier struct {
 	conf    *AppriseConfig
 	tmpl    *template.Template
@@ -59,7 +59,7 @@ func New(c *AppriseConfig, t *template.Template, l *slog.Logger, httpOpts ...com
 	}, nil
 }
 
-// Message defines the JSON object sent to the Apprise API server.
+// Message defines the JSON object sent to the Apprise Server.
 type Message struct {
 	Title  string `json:"title,omitempty"`
 	Body   string `json:"body"`
@@ -142,11 +142,8 @@ func (n *Notifier) getConfigID() (string, notify.Reason, error) {
 		}
 		configID = string(content)
 	}
-	configID = strings.TrimSpace(configID)
-	switch configID {
-	case "", ".", "..":
-		// These would change the address the notification is sent to.
+	if !validConfigID(configID) {
 		return "", notify.ConfigErrorReason, errors.New("config_id is empty or invalid")
 	}
-	return configID, notify.DefaultReason, nil
+	return strings.TrimSpace(configID), notify.DefaultReason, nil
 }

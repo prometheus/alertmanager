@@ -67,6 +67,21 @@ func TestAppriseConfigValidation(t *testing.T) {
 			expected: "at most one of config_id & config_id_file must be configured",
 		},
 		{
+			name:     "blank config id",
+			in:       "url: https://apprise.example.com\nconfig_id: ' '",
+			expected: "config_id is empty or invalid",
+		},
+		{
+			name:     "single dot config id",
+			in:       "url: https://apprise.example.com\nconfig_id: '.'",
+			expected: "config_id is empty or invalid",
+		},
+		{
+			name:     "double dot config id",
+			in:       "url: https://apprise.example.com\nconfig_id: '..'",
+			expected: "config_id is empty or invalid",
+		},
+		{
 			name:     "unknown format",
 			in:       "url: https://apprise.example.com\nconfig_id: my-config\nformat: rtf",
 			expected: badFormat,
