@@ -332,7 +332,6 @@ func TestAppriseErrorResponse(t *testing.T) {
 		{
 			name:   "server unavailable",
 			status: http.StatusServiceUnavailable,
-			body:   "<html>not json</html>",
 			retry:  true,
 			reason: notify.ServerErrorReason,
 		},
@@ -348,6 +347,14 @@ func TestAppriseErrorResponse(t *testing.T) {
 			require.Equal(t, tt.reason, verdict.Reason())
 		})
 	}
+}
+
+func TestAppriseErrorPageNotLogged(t *testing.T) {
+	t.Parallel()
+	u, _ := newServer(t, http.StatusNotFound, `<a href="/notify/my-config?theme=dark">Not found</a>`)
+
+	err := newNotifier(t, newConfig(u)).Notify(groupContext(), firingAlert()).Err()
+	require.EqualError(t, err, "unexpected status code 404")
 }
 
 func TestAppriseNothingSentOnError(t *testing.T) {

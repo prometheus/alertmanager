@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -55,7 +56,10 @@ func New(c *AppriseConfig, t *template.Template, l *slog.Logger, httpOpts ...com
 		// A 424 means at least one service was not notified. It is a failure, but
 		// is not retried right away because other services may have been notified.
 		// The alerts are sent again at the next group_interval.
-		retrier: &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
+		retrier: &notify.Retrier{
+			RetryCodes:        []int{http.StatusTooManyRequests},
+			CustomDetailsFunc: errDetails,
+		},
 	}, nil
 }
 
@@ -146,4 +150,17 @@ func (n *Notifier) getConfigID() (string, notify.Reason, error) {
 		return "", notify.ConfigErrorReason, errors.New("config_id is empty or invalid")
 	}
 	return strings.TrimSpace(configID), notify.DefaultReason, nil
+}
+
+// errDetails returns the error sent back by the server. Anything other than
+// JSON is left out because error pages can contain the configuration ID.
+func errDetails(_ int, body io.Reader) string {
+	if body == nil {
+		return ""
+	}
+	content, err := io.ReadAll(body)
+	if err != nil || !json.Valid(content) {
+		return ""
+	}
+	return string(content)
 }
