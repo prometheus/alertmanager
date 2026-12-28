@@ -55,7 +55,7 @@ func New(c *AppriseConfig, t *template.Template, l *slog.Logger, httpOpts ...com
 		// A 424 means at least one service was not notified. It is a failure, but
 		// is not retried right away because other services may have been notified.
 		// The alerts are sent again at the next group_interval.
-		retrier: &notify.Retrier{},
+		retrier: &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
 	}, nil
 }
 
@@ -72,14 +72,14 @@ type Message struct {
 func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.NotifyVerdict {
 	key, err := notify.ExtractGroupKey(ctx)
 	if err != nil {
-		return notify.Unrecoverable(err, notify.DefaultReason)
+		return notify.Unrecoverable(err, notify.MissingContextReason)
 	}
 	logger := n.logger.With("group_key", key)
 	logger.Debug("extracted group key")
 
-	configID, err := n.getConfigID()
+	configID, reason, err := n.getConfigID()
 	if err != nil {
-		return notify.Unrecoverable(err, notify.DefaultReason)
+		return notify.Unrecoverable(err, reason)
 	}
 
 	var tmplErr error
@@ -98,10 +98,11 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		Tag:    strings.TrimSpace(tmpl(n.conf.Tags)),
 	}
 	if tmplErr != nil {
-		return notify.Unrecoverable(fmt.Errorf("failed to render templates: %w", tmplErr), notify.DefaultReason)
+		return notify.Unrecoverable(fmt.Errorf("failed to render templates: %w", tmplErr), notify.TemplateErrorReason)
 	}
 	if n.conf.Tags != "" && msg.Tag == "" {
-		return notify.Unrecoverable(errors.New("tags is empty after templating"), notify.DefaultReason)
+		// Without a tag, Apprise would notify the untagged services instead.
+		return notify.Unrecoverable(errors.New("tags is empty after templating"), notify.ConfigErrorReason)
 	}
 	if msg.Body == "" {
 		// Apprise rejects empty messages.
@@ -110,13 +111,13 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(msg); err != nil {
-		return notify.Unrecoverable(err, notify.DefaultReason)
+		return notify.Unrecoverable(err, notify.EncodingErrorReason)
 	}
 
 	u := n.conf.URL.JoinPath("notify", url.PathEscape(configID))
 	resp, err := notify.PostJSON(ctx, n.client, u.String(), &buf)
 	if err != nil {
-		return notify.Retry(0, notify.RedactURL(err), notify.DefaultReason)
+		return notify.Retry(0, notify.RedactURL(err), notify.RequestErrorReason)
 	}
 	defer notify.Drain(resp)
 
@@ -132,17 +133,20 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 }
 
 // getConfigID returns the configuration ID, read from a file if one is set.
-func (n *Notifier) getConfigID() (string, error) {
-	if n.conf.ConfigID != "" {
-		return string(n.conf.ConfigID), nil
-	}
-	content, err := os.ReadFile(n.conf.ConfigIDFile)
-	if err != nil {
-		return "", fmt.Errorf("read config_id_file: %w", err)
-	}
-	configID := strings.TrimSpace(string(content))
+func (n *Notifier) getConfigID() (string, notify.Reason, error) {
+	configID := string(n.conf.ConfigID)
 	if configID == "" {
-		return "", errors.New("config_id_file is empty")
+		content, err := os.ReadFile(n.conf.ConfigIDFile)
+		if err != nil {
+			return "", notify.FileReadErrorReason, fmt.Errorf("read config_id_file: %w", err)
+		}
+		configID = string(content)
 	}
-	return configID, nil
+	configID = strings.TrimSpace(configID)
+	switch configID {
+	case "", ".", "..":
+		// These would change the address the notification is sent to.
+		return "", notify.ConfigErrorReason, errors.New("config_id is empty or invalid")
+	}
+	return configID, notify.DefaultReason, nil
 }

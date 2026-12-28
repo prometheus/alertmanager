@@ -1055,14 +1055,14 @@ These settings allow configuring specific receiver integrations.
 
 Apprise notifications are sent through a self-hosted [Apprise Server](https://github.com/caronc/apprise-api) server, which passes them on to [the services it supports](https://appriseit.com/services/).
 
-The services and their secrets are saved on the Apprise Server, so they never need to be added to the Alertmanager configuration. If the (Apprise) server requires a login, set `basic_auth` in `http_config`.
+The services and their secrets are saved on the Apprise Server. If the (Apprise) server requires a login, set `basic_auth` in `http_config`.
 
 ```yaml
 # Whether to notify about resolved alerts.
 [ send_resolved: <boolean> | default = true ]
 
 # The base URL of the Apprise API server, such as https://apprise.example.com/.
-url: <string>
+url: <secret>
 
 # The ID of the configuration saved on the Apprise Server.
 # config_id and config_id_file are mutually exclusive.

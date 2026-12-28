@@ -38,6 +38,7 @@ import (
 
 // request holds what the fake Apprise API server received.
 type request struct {
+	method      string
 	path        string
 	user        string
 	password    string
@@ -50,7 +51,7 @@ func newServer(t *testing.T, status int, body string) (*url.URL, chan request) {
 	t.Helper()
 	received := make(chan request, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req := request{path: r.URL.EscapedPath(), contentType: r.Header.Get("Content-Type")}
+		req := request{method: r.Method, path: r.URL.EscapedPath(), contentType: r.Header.Get("Content-Type")}
 		req.user, req.password, _ = r.BasicAuth()
 		if err := json.NewDecoder(r.Body).Decode(&req.msg); err != nil {
 			t.Errorf("decoding the request failed: %s", err)
@@ -69,7 +70,7 @@ func newServer(t *testing.T, status int, body string) (*url.URL, chan request) {
 // newConfig returns the default configuration pointing at the given server.
 func newConfig(u *url.URL) *AppriseConfig {
 	conf := DefaultAppriseConfig
-	conf.URL = &amcommoncfg.URL{URL: u}
+	conf.URL = &amcommoncfg.SecretURL{URL: u}
 	conf.ConfigID = "my-config"
 	conf.HTTPConfig = &commoncfg.HTTPClientConfig{}
 	return &conf
@@ -107,8 +108,9 @@ func groupContext() context.Context {
 func TestAppriseRetry(t *testing.T) {
 	t.Parallel()
 	notifier := newNotifier(t, newConfig(&url.URL{Scheme: "https", Host: "apprise.example.com"}))
+	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
 
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
+	for statusCode, expected := range test.RetryTests(retryCodes) {
 		actual, _ := notifier.retrier.Check(statusCode, nil)
 		require.Equal(t, expected, actual, "error on status %d", statusCode)
 	}
@@ -129,6 +131,19 @@ func TestAppriseRedactedURL(t *testing.T) {
 	defer fn()
 
 	test.AssertNotifyLeaksNoSecret(ctx, t, newNotifier(t, newConfig(u)), "my-config", u.String())
+}
+
+func TestAppriseConnectionError(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	srv.Close()
+
+	verdict := newNotifier(t, newConfig(u)).Notify(groupContext(), firingAlert())
+	require.Error(t, verdict.Err())
+	require.True(t, verdict.ShouldRetry())
+	require.Equal(t, notify.RequestErrorReason, verdict.Reason())
 }
 
 func TestAppriseConfigIDFromFile(t *testing.T) {
@@ -152,6 +167,7 @@ func TestAppriseFiringAlert(t *testing.T) {
 	require.False(t, verdict.ShouldRetry())
 
 	req := <-received
+	require.Equal(t, http.MethodPost, req.method)
 	require.Equal(t, "/notify/my-config", req.path)
 	require.Equal(t, "application/json", req.contentType)
 	require.Empty(t, req.user)
@@ -187,6 +203,7 @@ func TestAppriseServerPath(t *testing.T) {
 		{name: "trailing slash", path: "/", configID: "my-config", expected: "/notify/my-config"},
 		{name: "sub path", path: "/apprise", configID: "my-config", expected: "/apprise/notify/my-config"},
 		{name: "sub path with trailing slash", path: "/apprise/", configID: "my-config", expected: "/apprise/notify/my-config"},
+		{name: "config id with spaces around it", configID: " my-config ", expected: "/notify/my-config"},
 		{name: "escaped config id", configID: "../a?b", expected: "/notify/..%2Fa%3Fb"},
 	}
 	for _, tt := range tests {
@@ -307,6 +324,12 @@ func TestAppriseErrorResponse(t *testing.T) {
 			reason: notify.AuthErrorReason,
 		},
 		{
+			name:   "too many requests",
+			status: http.StatusTooManyRequests,
+			retry:  true,
+			reason: notify.RateLimitedReason,
+		},
+		{
 			name:   "server unavailable",
 			status: http.StatusServiceUnavailable,
 			body:   "<html>not json</html>",
@@ -337,12 +360,14 @@ func TestAppriseNothingSentOnError(t *testing.T) {
 		ctx      context.Context
 		change   func(*AppriseConfig)
 		expected string
+		reason   notify.Reason
 	}{
 		{
 			name:     "missing group key",
 			ctx:      context.Background(),
 			change:   func(*AppriseConfig) {},
 			expected: "group key missing",
+			reason:   notify.MissingContextReason,
 		},
 		{
 			name: "missing config id file",
@@ -351,6 +376,7 @@ func TestAppriseNothingSentOnError(t *testing.T) {
 				c.ConfigIDFile = emptyFile + "-missing"
 			},
 			expected: "read config_id_file",
+			reason:   notify.FileReadErrorReason,
 		},
 		{
 			name: "empty config id file",
@@ -358,17 +384,44 @@ func TestAppriseNothingSentOnError(t *testing.T) {
 				c.ConfigID = ""
 				c.ConfigIDFile = emptyFile
 			},
-			expected: "config_id_file is empty",
+			expected: "config_id is empty or invalid",
+			reason:   notify.ConfigErrorReason,
+		},
+		{
+			name:     "blank config id",
+			change:   func(c *AppriseConfig) { c.ConfigID = " " },
+			expected: "config_id is empty or invalid",
+			reason:   notify.ConfigErrorReason,
+		},
+		{
+			name:     "single dot config id",
+			change:   func(c *AppriseConfig) { c.ConfigID = "." },
+			expected: "config_id is empty or invalid",
+			reason:   notify.ConfigErrorReason,
+		},
+		{
+			name:     "double dot config id",
+			change:   func(c *AppriseConfig) { c.ConfigID = ".." },
+			expected: "config_id is empty or invalid",
+			reason:   notify.ConfigErrorReason,
 		},
 		{
 			name:     "bad title template",
 			change:   func(c *AppriseConfig) { c.Title = "{{ .Missing }}" },
 			expected: "failed to render templates",
+			reason:   notify.TemplateErrorReason,
+		},
+		{
+			name:     "bad type template",
+			change:   func(c *AppriseConfig) { c.Type = "{{ .Missing }}" },
+			expected: "failed to render templates",
+			reason:   notify.TemplateErrorReason,
 		},
 		{
 			name:     "bad message template",
 			change:   func(c *AppriseConfig) { c.Message = "{{" },
 			expected: "failed to render templates",
+			reason:   notify.TemplateErrorReason,
 		},
 		{
 			name: "bad html message template",
@@ -377,11 +430,13 @@ func TestAppriseNothingSentOnError(t *testing.T) {
 				c.Message = "{{ .Missing }}"
 			},
 			expected: "failed to render templates",
+			reason:   notify.TemplateErrorReason,
 		},
 		{
 			name:     "tags empty after templating",
 			change:   func(c *AppriseConfig) { c.Tags = "{{ .CommonLabels.missing }}" },
 			expected: "tags is empty after templating",
+			reason:   notify.ConfigErrorReason,
 		},
 	}
 	for _, tt := range tests {
@@ -398,6 +453,7 @@ func TestAppriseNothingSentOnError(t *testing.T) {
 			verdict := newNotifier(t, conf).Notify(ctx, firingAlert())
 			require.ErrorContains(t, verdict.Err(), tt.expected)
 			require.False(t, verdict.ShouldRetry())
+			require.Equal(t, tt.reason, verdict.Reason())
 			require.Empty(t, received)
 		})
 	}

@@ -112,11 +112,11 @@ func TestAppriseConfigValidation(t *testing.T) {
 	}
 }
 
-func TestAppriseConfigHidesConfigID(t *testing.T) {
+func TestAppriseConfigHidesSecrets(t *testing.T) {
 	t.Parallel()
 	var cfg AppriseConfig
 	require.NoError(t, yaml.UnmarshalStrict([]byte(`
-url: https://apprise.example.com/
+url: https://user:url-password@apprise.example.com/
 config_id: my-config
 http_config:
   basic_auth:
@@ -130,7 +130,7 @@ http_config:
 	require.NoError(t, err)
 
 	for _, out := range []string{string(asYAML), string(asJSON)} {
-		require.Contains(t, out, "apprise.example.com")
+		require.NotContains(t, out, "url-password")
 		require.NotContains(t, out, "my-config")
 		require.NotContains(t, out, "my-password")
 	}

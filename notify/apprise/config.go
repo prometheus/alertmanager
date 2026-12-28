@@ -39,7 +39,7 @@ type AppriseConfig struct {
 	HTTPConfig *commoncfg.HTTPClientConfig `yaml:"http_config,omitempty" json:"http_config,omitempty"`
 
 	// URL is the base address of the Apprise API server.
-	URL *amcommoncfg.URL `yaml:"url,omitempty" json:"url,omitempty"`
+	URL *amcommoncfg.SecretURL `yaml:"url,omitempty" json:"url,omitempty"`
 
 	// ConfigID is the ID of the configuration saved on the Apprise API server.
 	ConfigID     commoncfg.Secret `yaml:"config_id,omitempty" json:"config_id,omitempty"`

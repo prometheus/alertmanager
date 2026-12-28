@@ -975,6 +975,31 @@ receivers:
 	}
 }
 
+func TestAppriseHTTPConfig(t *testing.T) {
+	config, err := Load(`
+global:
+  http_config:
+    follow_redirects: false
+route:
+  receiver: apprise
+receivers:
+- name: apprise
+  apprise_configs:
+  - url: https://apprise.example.com/
+    config_id: my-config
+  - url: https://apprise.example.com/
+    config_id: my-config
+    http_config:
+      follow_redirects: true
+`)
+	require.NoError(t, err)
+
+	configs := config.Receivers[0].AppriseConfigs
+	require.Len(t, configs, 2)
+	require.False(t, configs[0].HTTPConfig.FollowRedirects)
+	require.True(t, configs[1].HTTPConfig.FollowRedirects)
+}
+
 func TestGlobalAndLocalHTTPConfig(t *testing.T) {
 	config, err := LoadFile("testdata/conf.http-config.good.yml")
 	if err != nil {
