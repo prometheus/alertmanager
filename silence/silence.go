@@ -224,7 +224,7 @@ func (s *Silences) Set(ctx context.Context, sil *pb.Silence) error {
 	}
 
 	if ok && canUpdate(prev, sil, now) {
-		sil.UpdatedAt = timestamppb.New(now)
+		sil.UpdatedAt = timestamppb.New(nextUpdatedAt(prev.UpdatedAt, now))
 		msil := s.toMeshSilence(sil)
 		if err := s.checkSizeLimits(msil); err != nil {
 			return err
@@ -340,6 +340,7 @@ func (s *Silences) expire(id string, now time.Time) error {
 	if !ok {
 		return ErrNotFound
 	}
+	prevUpdatedAt := sil.UpdatedAt
 	sil = cloneSilence(sil)
 	switch StateFromProtoAt(sil, now) {
 	case SilenceStateExpired:
@@ -351,12 +352,24 @@ func (s *Silences) expire(id string, now time.Time) error {
 		sil.StartsAt = timestamppb.New(now)
 		sil.EndsAt = timestamppb.New(now)
 	}
-	sil.UpdatedAt = timestamppb.New(now)
+	sil.UpdatedAt = timestamppb.New(nextUpdatedAt(prevUpdatedAt, now))
 	if s.logging {
 		s.logSilence("expire silence", sil)
 	}
 	_, _, err := s.setSilence(s.toMeshSilence(sil), now)
 	return err
+}
+
+// nextUpdatedAt returns a timestamp strictly after prev so that state.merge
+// applies local updates and expirations even when the system clock returns the
+// same timestamp on back-to-back calls (for example on Windows).
+func nextUpdatedAt(prev *timestamppb.Timestamp, now time.Time) time.Time {
+	if prev != nil {
+		if prevUpdated := prev.AsTime(); !now.After(prevUpdated) {
+			return prevUpdated.Add(time.Nanosecond)
+		}
+	}
+	return now
 }
 
 // logging silence status changes.

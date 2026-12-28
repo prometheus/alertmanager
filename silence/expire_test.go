@@ -269,3 +269,46 @@ func TestSilenceExpireInvalid(t *testing.T) {
 		require.Equal(t, 1, count)
 	})
 }
+
+func TestSilenceUpdateAndExpireSameTimestamp(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New(Options{Metrics: prometheus.NewRegistry()})
+		require.NoError(t, err)
+
+		now := s.nowUTC()
+		sil := &pb.Silence{
+			MatcherSets: []*pb.MatcherSet{{
+				Matchers: []*pb.Matcher{{Name: "a", Pattern: "b"}},
+			}},
+			StartsAt: timestamppb.New(now),
+			EndsAt:   timestamppb.New(now.Add(time.Hour)),
+			Comment:  "initial",
+		}
+		require.NoError(t, s.Set(t.Context(), sil))
+		createdAt := sil.UpdatedAt.AsTime()
+
+		// Update in place at the exact same clock timestamp.
+		updated := cloneSilence(sil)
+		updated.Comment = "updated"
+		require.NoError(t, s.Set(t.Context(), updated))
+		require.True(t, updated.UpdatedAt.AsTime().After(createdAt))
+
+		got, err := s.QueryOne(t.Context(), QIDs(sil.Id))
+		require.NoError(t, err)
+		require.Equal(t, "updated", got.Comment)
+
+		// Expire at the exact same clock timestamp.
+		require.NoError(t, s.Expire(t.Context(), sil.Id))
+		expired, err := s.QueryOne(t.Context(), QIDs(sil.Id))
+		require.NoError(t, err)
+		require.Equal(t, now, expired.EndsAt.AsTime())
+		require.True(t, expired.UpdatedAt.AsTime().After(updated.UpdatedAt.AsTime()))
+
+		// GC with zero retention should immediately collect the expired silence.
+		n, err := s.GC()
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	})
+}

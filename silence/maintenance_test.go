@@ -362,6 +362,7 @@ func TestSilences_Maintenance_DefaultMaintenanceFuncDoesntCrash(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, err := os.CreateTemp(t.TempDir(), "snapshot")
 		require.NoError(t, err, "creating temp file failed")
+		require.NoError(t, f.Close(), "closing temp file failed")
 		s := &Silences{st: state{}, logger: promslog.NewNopLogger(), metrics: newMetrics(nil, nil)}
 		stopc := make(chan struct{})
 
@@ -383,6 +384,7 @@ func TestSilences_Maintenance_SupportsCustomCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, err := os.CreateTemp(t.TempDir(), "snapshot")
 		require.NoError(t, err, "creating temp file failed")
+		require.NoError(t, f.Close(), "closing temp file failed")
 		reg := prometheus.NewRegistry()
 		s := &Silences{st: state{}, logger: promslog.NewNopLogger()}
 		s.metrics = newMetrics(reg, s)
