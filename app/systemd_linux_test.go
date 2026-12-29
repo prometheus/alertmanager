@@ -388,28 +388,31 @@ func TestSystemdNotifyTimeout(t *testing.T) {
 }
 
 // fillSystemdQueue sends datagrams until the kernel reports the receive queue full.
-// Non-blocking writes keep this independent of timing; a write deadline could
-// expire under load before the queue is full.
+// Queued datagrams are charged to the sender's SO_SNDBUF, which fills before a
+// 512-entry queue does, so senders are replaced until a fresh one gets EAGAIN at once.
 func fillSystemdQueue(t *testing.T, conn *net.UnixConn) {
 	t.Helper()
-	sender, err := net.DialUnix("unixgram", nil, conn.LocalAddr().(*net.UnixAddr))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, sender.Close()) })
-	raw, err := sender.SyscallConn()
-	require.NoError(t, err)
-	payload := []byte("full")
-	var writeErr error
-	require.NoError(t, raw.Write(func(fd uintptr) bool {
-		// Queued datagrams are charged to the sender's buffer, so it cannot
-		// hold more than this many; the loop is bounded even if EAGAIN never comes.
-		sndbuf, err := syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+	for {
+		sender, err := net.DialUnix("unixgram", nil, conn.LocalAddr().(*net.UnixAddr))
 		require.NoError(t, err)
-		for i := 0; i <= sndbuf/len(payload) && writeErr == nil; i++ {
-			_, writeErr = syscall.Write(int(fd), payload)
+		t.Cleanup(func() { require.NoError(t, sender.Close()) })
+		raw, err := sender.SyscallConn()
+		require.NoError(t, err)
+		var sent int
+		var writeErr error
+		require.NoError(t, raw.Write(func(fd uintptr) bool {
+			for writeErr == nil {
+				if _, writeErr = syscall.Write(int(fd), []byte("full")); writeErr == nil {
+					sent++
+				}
+			}
+			return true
+		}))
+		require.ErrorIs(t, writeErr, syscall.EAGAIN)
+		if sent == 0 {
+			return
 		}
-		return true
-	}))
-	require.ErrorIs(t, writeErr, syscall.EAGAIN)
+	}
 }
 
 // TestSanitizeStatusLength checks the byte limit and complete UTF-8 characters.
