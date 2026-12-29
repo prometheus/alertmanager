@@ -713,6 +713,13 @@ func TestParseTimeString(t *testing.T) {
 	}
 }
 
+func TestMarshalYAMLAfterLocation(t *testing.T) {
+	interval := TimeInterval{Location: &Location{time.UTC}}
+	out, err := yaml.Marshal([]TimeInterval{interval, interval})
+	require.NoError(t, err)
+	require.Equal(t, "- location: UTC\n- location: UTC\n", string(out))
+}
+
 func TestYamlMarshal(t *testing.T) {
 	for _, tc := range yamlUnmarshalTestCases {
 		if tc.expectError {
