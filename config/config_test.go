@@ -1341,6 +1341,24 @@ receivers:
 	require.Equal(t, "https://slack.com/api/chat.postMessage", conf.Receivers[0].SlackConfigs[0].APIURL.String())
 }
 
+func TestSlackUpdateMessageWithCustomAPIURL(t *testing.T) {
+	in := `
+global:
+  slack_api_url: "https://slack-proxy.example.com/api/chat.postMessage"
+route:
+  receiver: foo
+receivers:
+  - name: foo
+    slack_configs:
+      - channel: bar-channel
+        update_message: true
+`
+
+	conf, err := Load(in)
+	require.NoError(t, err)
+	require.True(t, conf.Receivers[0].SlackConfigs[0].UpdateMessage)
+}
+
 func TestSlackUpdateMessageWithGlobalWebhookURL(t *testing.T) {
 	in := `
 global:

@@ -15,6 +15,7 @@ package slack
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -233,9 +234,15 @@ func validateBotTokenAPIURL(option string, enabled bool, apiURL *amcommoncfg.Sec
 	if apiURL == nil && apiURLFile != "" {
 		return errors.New(option + " can't be used with api_url_file")
 	}
-	if apiURL != nil && apiURL.String() != PostMessageURL {
+	if apiURL != nil && !strings.HasSuffix(apiURL.String(), "/chat.postMessage") {
 		return errors.New(option + " can only be used with bot tokens. api_url must be set to " + PostMessageURL)
 	}
 
 	return nil
+}
+
+// ChatUpdateURL derives the chat.update endpoint from a chat.postMessage
+// api_url, so a proxy in front of the Slack API is used for updates too.
+func ChatUpdateURL(postMessageURL string) string {
+	return strings.TrimSuffix(postMessageURL, "chat.postMessage") + "chat.update"
 }

@@ -194,7 +194,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	if n.conf.UpdateMessage {
 		logger.Debug("updating previously sent message", "threadTs", threadTs, "channelId", channelId)
 		updateReq := &request{message: msg, Channel: channelId, Timestamp: threadTs}
-		if verdict := n.postRequest(ctx, "https://slack.com/api/chat.update", updateReq, nil); verdict.Err() != nil {
+		if verdict := n.postRequest(ctx, ChatUpdateURL(u), updateReq, nil); verdict.Err() != nil {
 			return verdict
 		}
 	}
