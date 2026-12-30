@@ -1,4 +1,5 @@
-JSONNET_FMT := jsonnetfmt -n 2 --max-blank-lines 1 --string-style s --comment-style s
+GO_TOOL := go tool -modfile=../../internal/tools/mixin/go.mod
+JSONNET_FMT := $(GO_TOOL) jsonnetfmt -n 2 --max-blank-lines 1 --string-style s --comment-style s
 ALERTMANAGER_ALERTS := alertmanager_alerts.yaml
 
 default: vendor build dashboards_out
@@ -6,7 +7,7 @@ default: vendor build dashboards_out
 all: fmt build
 
 vendor: 
-	jb install
+	$(GO_TOOL) jb install
 
 fmt:
 	find . -name 'vendor' -prune -o -name '*.libsonnet' -print -o -name '*.jsonnet' -print | \
@@ -18,14 +19,14 @@ lint: build
 			$(JSONNET_FMT) "$$f" | diff -u "$$f" -; \
 		done
 
-	mixtool lint mixin.libsonnet
+	$(GO_TOOL) mixtool lint mixin.libsonnet
 
 dashboards_out: mixin.libsonnet config.libsonnet $(wildcard dashboards/*)
 	@mkdir -p dashboards_out
 	jsonnet -J vendor -m dashboards_out dashboards.jsonnet
 
 build: vendor
-	mixtool generate alerts mixin.libsonnet > $(ALERTMANAGER_ALERTS)
+	$(GO_TOOL) mixtool generate alerts mixin.libsonnet > $(ALERTMANAGER_ALERTS)
 
 clean:
 	rm -rf $(ALERTMANAGER_ALERTS)
