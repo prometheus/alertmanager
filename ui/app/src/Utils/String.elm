@@ -1,4 +1,4 @@
-module Utils.String exposing (capitalizeFirst, linkify)
+module Utils.String exposing (capitalizeFirst, linkify, linkifyAnnotation)
 
 import Char
 import String
@@ -12,6 +12,21 @@ capitalizeFirst string =
 
         Just ( char, rest ) ->
             String.cons (Char.toUpper char) rest
+
+
+linkifyAnnotation : String -> String -> List (Result String String)
+linkifyAnnotation key value =
+    if
+        String.endsWith "_url" key
+            && String.startsWith "/" value
+            && not (String.startsWith "//" value)
+            && not (String.contains "\\" value)
+            && not (String.any (\c -> Char.toCode c <= 32) value)
+    then
+        [ Ok value ]
+
+    else
+        linkify value
 
 
 linkify : String -> List (Result String String)

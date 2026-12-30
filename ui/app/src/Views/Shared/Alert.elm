@@ -30,7 +30,7 @@ annotation : ( String, String ) -> Html msg
 annotation ( key, value ) =
     tr []
         [ th [ class "text-nowrap" ] [ text (key ++ ":") ]
-        , td [ class "w-100" ] (linkifyText value)
+        , td [ class "w-100" ] (linkifyText key value)
         ]
 
 
