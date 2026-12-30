@@ -2200,8 +2200,8 @@ room_id: <tmpl_string>
 # The tracing client type, supported values are `http` and `grpc`.
 [ client_type: <tracing_client_type> | default = "grpc" ]
 
-# The tracing endpoint.
-[ endpoint: <string> | default = "" ]
+# The tracing endpoint, in the format `<host>:<port>`.
+endpoint: <string>
 
 # The sampling fraction.
 [ sampling_fraction: <float> | default = 0.0 ]
@@ -2212,12 +2212,14 @@ room_id: <tmpl_string>
 # The HTTP client's configuration.
 [ tls_config: <tls_config> ]
 
-# Custom HTTP headers.
-[ http_headers:
+# Custom headers to be sent with the traces. Only one value per header is sent:
+# the first of `values`, or the first of `secrets` if `values` is empty. Reading
+# values from `files` is not supported here.
+[ headers:
   [ <http_header> ] ]
 
-# The tracing compression.
-[ compression: <string> | default = "gzip" ]
+# The tracing compression, the only supported value is `gzip`.
+[ compression: <string> ]
 
 # The tracing timeout.
 [ timeout: <duration> | default = 0s ]
