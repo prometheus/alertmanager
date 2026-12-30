@@ -584,11 +584,9 @@ func (as Alerts) Resolved() []Alert {
 
 // Data assembles data for template expansion.
 func (t *Template) Data(recv string, groupLabels, routeLabels model.LabelSet, notificationReason string, alerts ...*alert.Alert) *Data {
-	typedAlerts := alert.Alerts(alerts...)
-
 	data := &Data{
 		Receiver:           regexp.QuoteMeta(recv),
-		Status:             string(typedAlerts.Status()),
+		Status:             string(model.AlertResolved),
 		Alerts:             make(Alerts, 0, len(alerts)),
 		NotificationReason: notificationReason,
 		GroupLabels:        KV{},
@@ -598,17 +596,26 @@ func (t *Template) Data(recv string, groupLabels, routeLabels model.LabelSet, no
 		ExternalURL:        t.ExternalURL.String(),
 	}
 
-	// The call to alert.Alert is necessary to correctly resolve the internal
-	// representation to the user representation.
-	for _, a := range typedAlerts {
+	// Resolve the internal representation to the user representation, as
+	// alert.Alerts does, without a heap copy of each alert.
+	for _, in := range alerts {
+		a := in.Alert
+		// If the end timestamp is not reached yet, do not expose it.
+		if !in.Resolved() {
+			a.EndsAt = time.Time{}
+		}
+		status := a.Status()
+		if status == model.AlertFiring {
+			data.Status = string(model.AlertFiring)
+		}
 		alrt := Alert{
-			Status:       string(a.Status()),
+			Status:       string(status),
 			Labels:       make(KV, len(a.Labels)),
 			Annotations:  make(KV, len(a.Annotations)),
 			StartsAt:     a.StartsAt,
 			EndsAt:       a.EndsAt,
 			GeneratorURL: a.GeneratorURL,
-			Fingerprint:  a.Fingerprint().String(),
+			Fingerprint:  in.Fingerprint().String(),
 		}
 		for k, v := range a.Labels {
 			alrt.Labels[string(k)] = string(v)
