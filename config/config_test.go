@@ -1317,7 +1317,7 @@ func TestSlackUpdateMessageWebhookURL(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Expected an error parsing %s: %s", "testdata/conf.slack-update-message-and-webhook", err)
 	}
-	if err.Error() != "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage" {
+	if err.Error() != "update_message can only be used with bot tokens. api_url path must end in /chat.postMessage and must not contain a query or fragment" {
 		t.Errorf("Expected update_message validation error, got: %s", err.Error())
 	}
 }
@@ -1373,7 +1373,7 @@ receivers:
 `
 
 	_, err := Load(in)
-	require.EqualError(t, err, "update_message can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage")
+	require.EqualError(t, err, "update_message can only be used with bot tokens. api_url path must end in /chat.postMessage and must not contain a query or fragment")
 }
 
 func TestSlackUpdateMessageWithGlobalAPIURLFile(t *testing.T) {
@@ -1413,7 +1413,7 @@ receivers:
 
 func TestSlackPostUpdatesToThreadWebhookURL(t *testing.T) {
 	_, err := LoadFile("testdata/conf.slack-post-updates-to-thread-and-webhook.yml")
-	require.EqualError(t, err, "post_updates_to_thread can only be used with bot tokens. api_url must be set to https://slack.com/api/chat.postMessage")
+	require.EqualError(t, err, "post_updates_to_thread can only be used with bot tokens. api_url path must end in /chat.postMessage and must not contain a query or fragment")
 }
 
 func TestSlackGlobalAppToken(t *testing.T) {

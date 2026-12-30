@@ -15,6 +15,7 @@ package slack
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -234,15 +235,39 @@ func validateBotTokenAPIURL(option string, enabled bool, apiURL *amcommoncfg.Sec
 	if apiURL == nil && apiURLFile != "" {
 		return errors.New(option + " can't be used with api_url_file")
 	}
-	if apiURL != nil && !strings.HasSuffix(apiURL.String(), "/chat.postMessage") {
-		return errors.New(option + " can only be used with bot tokens. api_url must be set to " + PostMessageURL)
+	if apiURL != nil && !isBotTokenAPIURL(apiURL) {
+		return errors.New(option + " can only be used with bot tokens. api_url path must end in /chat.postMessage and must not contain a query or fragment")
 	}
 
 	return nil
 }
 
+// isBotTokenAPIURL reports whether apiURL is a chat.postMessage endpoint,
+// such as PostMessageURL or the same path on a proxy host. The parsed path
+// is checked so a webhook URL cannot pass by putting /chat.postMessage in
+// its query or fragment, and query/fragment are rejected outright so the
+// derived chat.update endpoint targets the same API.
+func isBotTokenAPIURL(apiURL *amcommoncfg.SecretURL) bool {
+	if apiURL.URL == nil {
+		return false
+	}
+	return strings.HasSuffix(apiURL.URL.Path, "/chat.postMessage") &&
+		apiURL.URL.RawQuery == "" && !apiURL.URL.ForceQuery &&
+		apiURL.URL.Fragment == "" && apiURL.URL.RawFragment == ""
+}
+
 // ChatUpdateURL derives the chat.update endpoint from a chat.postMessage
 // api_url, so a proxy in front of the Slack API is used for updates too.
 func ChatUpdateURL(postMessageURL string) string {
-	return strings.TrimSuffix(postMessageURL, "chat.postMessage") + "chat.update"
+	u, err := url.Parse(postMessageURL)
+	if err != nil || !strings.HasSuffix(u.Path, "/chat.postMessage") {
+		return strings.TrimSuffix(postMessageURL, "chat.postMessage") + "chat.update"
+	}
+	u.Path = strings.TrimSuffix(u.Path, "chat.postMessage") + "chat.update"
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }

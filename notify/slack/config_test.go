@@ -331,3 +331,50 @@ actions:
 		}
 	}
 }
+
+func TestValidateBotTokenAPIURL(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		apiURL  string
+		wantErr bool
+	}{
+		{name: "default", apiURL: PostMessageURL},
+		{name: "proxy", apiURL: "https://slack-proxy.example.com/api/chat.postMessage"},
+		{name: "webhook", apiURL: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX", wantErr: true},
+		{name: "fragment bypass", apiURL: "https://hooks.slack.com/services/T00000000/B00000000/TOKEN#/chat.postMessage", wantErr: true},
+		{name: "query bypass", apiURL: "https://hooks.slack.com/services/T00000000/B00000000/TOKEN?next=/chat.postMessage", wantErr: true},
+		{name: "query on endpoint", apiURL: "https://slack-proxy.example.com/api/chat.postMessage?x=1", wantErr: true},
+		{name: "fragment on endpoint", apiURL: "https://slack-proxy.example.com/api/chat.postMessage#frag", wantErr: true},
+		{name: "empty query on endpoint", apiURL: "https://slack-proxy.example.com/api/chat.postMessage?", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg SlackConfig
+			in := "api_url: '" + tc.apiURL + "'\nupdate_message: true\n"
+			err := yaml.UnmarshalStrict([]byte(in), &cfg)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %s", tc.apiURL)
+				}
+				want := "update_message can only be used with bot tokens. api_url path must end in /chat.postMessage and must not contain a query or fragment"
+				if err.Error() != want {
+					t.Errorf("expected %q, got %q", want, err.Error())
+				}
+			} else if err != nil {
+				t.Fatalf("unexpected error for %s: %v", tc.apiURL, err)
+			}
+		})
+	}
+}
+
+func TestChatUpdateURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://slack.com/api/chat.postMessage":                "https://slack.com/api/chat.update",
+		"https://slack-proxy.example.com/api/chat.postMessage":  "https://slack-proxy.example.com/api/chat.update",
+		"https://slack-proxy.example.com/chat.postMessage?x=1":  "https://slack-proxy.example.com/chat.update",
+		"https://slack-proxy.example.com/chat.postMessage#frag": "https://slack-proxy.example.com/chat.update",
+	} {
+		if got := ChatUpdateURL(in); got != want {
+			t.Errorf("ChatUpdateURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
