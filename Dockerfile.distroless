@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.description="The Alertmanager handles alerts sent
 LABEL org.opencontainers.image.source="https://github.com/prometheus/alertmanager"
 LABEL org.opencontainers.image.url="https://github.com/prometheus/alertmanager"
 LABEL org.opencontainers.image.documentation="https://prometheus.io/docs/alerting/latest/alertmanager/"
-LABEL org.opencontainers.image.licenses="Apache License 2.0"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
 LABEL io.prometheus.image.variant="distroless"
 
 COPY examples/ha/alertmanager.yml      /etc/alertmanager/alertmanager.yml
