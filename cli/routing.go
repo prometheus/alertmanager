@@ -90,6 +90,9 @@ func getRouteTreeSlug(route *dispatch.Route, showContinue, showReceiver bool) st
 		branchSlug.WriteString(branchSlugSeparator)
 		branchSlug.WriteString("receiver: ")
 		branchSlug.WriteString(route.RouteOpts.Receiver)
+		branchSlug.WriteString(branchSlugSeparator)
+		branchSlug.WriteString("aggregation: ")
+		branchSlug.WriteString(route.Aggregation.ID)
 	}
 	return branchSlug.String()
 }
