@@ -63,8 +63,8 @@ annotationButton ( key, value ) =
     labelButton Nothing (key ++ "=" ++ value)
 
 
-linkifyText : String -> List (Html msg)
-linkifyText str =
+linkifyText : String -> String -> List (Html msg)
+linkifyText key str =
     List.map
         (\result ->
             case result of
@@ -74,7 +74,7 @@ linkifyText str =
                 Err txt ->
                     text txt
         )
-        (Utils.String.linkify str)
+        (Utils.String.linkifyAnnotation key str)
 
 
 checkbox : String -> Bool -> (Bool -> msg) -> Html msg
