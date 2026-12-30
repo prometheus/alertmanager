@@ -1747,6 +1747,11 @@ func TestSecretTemplURL(t *testing.T) {
 			errorMsg:    "invalid template syntax",
 		},
 		{
+			name:        "templated URL with default function",
+			input:       `"http://example.com/{{ .GroupLabels.alertname | toUpper }}"`,
+			expectError: false,
+		},
+		{
 			name:        "empty string",
 			input:       `""`,
 			expectError: false,
