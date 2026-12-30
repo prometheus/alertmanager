@@ -101,6 +101,33 @@ func (s versionIndex) findVersionGreaterThan(version int) (index int, found bool
 	return startIdx, startIdx < len(s)
 }
 
+// reindexSilences moves existing silences to the end of the version index
+// with new versions and recompiles their matchers. It is used when a merge
+// replaces stored silences: the new version can make an expired silence
+// active again, and caches built with QSince only see it if its ID is
+// returned for a version after theirs. The old entries are removed in a single
+// pass so that a full-state merge replacing many silences stays linear.
+func (s *Silences) reindexSilences(sils []*pb.Silence) {
+	if len(sils) == 0 {
+		return
+	}
+	ids := make(map[string]struct{}, len(sils))
+	for _, sil := range sils {
+		ids[sil.Id] = struct{}{}
+	}
+	kept := s.vi[:0]
+	for _, sv := range s.vi {
+		if _, ok := ids[sv.id]; !ok {
+			kept = append(kept, sv)
+		}
+	}
+	clear(s.vi[len(kept):])
+	s.vi = kept
+	for _, sil := range sils {
+		s.indexSilence(sil)
+	}
+}
+
 func (s *Silences) indexSilence(sil *pb.Silence) {
 	s.version++
 	s.vi.add(s.version, sil.Id)

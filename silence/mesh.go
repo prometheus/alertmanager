@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protodelim"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/prometheus/alertmanager/cluster"
 	pb "github.com/prometheus/alertmanager/silence/silencepb"
@@ -45,11 +46,14 @@ func (s *Silences) Merge(b []byte) error {
 
 	now := s.nowUTC()
 
+	var replaced []*pb.Silence
 	for _, e := range st {
 		merged, added := s.st.merge(e, now)
 		if merged {
 			if added {
 				s.indexSilence(e.Silence)
+			} else {
+				replaced = append(replaced, e.Silence)
 			}
 			if !cluster.OversizedMessage(b) {
 				// If this is the first we've seen the message and it's
@@ -62,6 +66,7 @@ func (s *Silences) Merge(b []byte) error {
 			}
 		}
 	}
+	s.reindexSilences(replaced)
 	s.updateSizeMetrics()
 	return nil
 }
@@ -93,11 +98,29 @@ func (s state) merge(e *pb.MeshSilence, now time.Time) (bool, bool) {
 	}
 
 	prev, ok := s[id]
-	if !ok || prev.Silence.UpdatedAt.AsTime().Before(e.Silence.UpdatedAt.AsTime()) {
+	if !ok || newerSilence(e.Silence, prev.Silence) {
 		s[id] = e
 		return true, !ok
 	}
 	return false, false
+}
+
+// newerSilence reports whether a should replace b. The later UpdatedAt wins.
+// Replicas can write different versions with the same UpdatedAt (see
+// nextUpdatedAt), so ties are broken by comparing the deterministic encoding
+// of both silences. Every replica then keeps the same version.
+func newerSilence(a, b *pb.Silence) bool {
+	ta, tb := a.UpdatedAt.AsTime(), b.UpdatedAt.AsTime()
+	if !ta.Equal(tb) {
+		return tb.Before(ta)
+	}
+	opts := proto.MarshalOptions{Deterministic: true}
+	ba, errA := opts.Marshal(a)
+	bb, errB := opts.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Compare(ba, bb) > 0
 }
 
 func (s state) MarshalBinary() ([]byte, error) {
