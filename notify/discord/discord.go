@@ -204,6 +204,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	if err != nil {
 		return notify.Retry(0, notify.RedactURL(err), notify.DefaultReason)
 	}
+	defer notify.Drain(resp)
 
 	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
 	if err != nil {

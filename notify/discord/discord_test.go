@@ -351,3 +351,31 @@ func TestDiscordColor(t *testing.T) {
 		})
 	}
 }
+
+// TestDiscordReusesConnection checks that consecutive notifications share a
+// connection, which requires draining the response body.
+func TestDiscordReusesConnection(t *testing.T) {
+	t.Parallel()
+
+	var clientAddrs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clientAddrs = append(clientAddrs, r.RemoteAddr)
+		io.WriteString(w, `{"id":"123"}`)
+	}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+
+	notifier, err := New(&DiscordConfig{
+		WebhookURL: &amcommoncfg.SecretURL{URL: u},
+		HTTPConfig: &commoncfg.HTTPClientConfig{},
+	}, test.CreateTmpl(t), promslog.NewNopLogger())
+	require.NoError(t, err)
+
+	ctx := notify.WithGroupKey(context.Background(), "1")
+	require.NoError(t, notifier.Notify(ctx, &alert.Alert{}).Err())
+	require.NoError(t, notifier.Notify(ctx, &alert.Alert{}).Err())
+
+	require.Len(t, clientAddrs, 2)
+	require.Equal(t, clientAddrs[0], clientAddrs[1])
+}
