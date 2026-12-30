@@ -31,7 +31,16 @@ testLinkify =
             \() ->
                 let
                     paths =
-                        [ "//example.org", "/\\example.org", "/\t/example.org", "/some text" ]
+                        [ "//example.org"
+                        , "/\\example.org"
+                        , "/\t/example.org"
+                        , "/some text"
+                        , "/some\u{00A0}text"
+                        , "/some\u{2003}text"
+                        , "/some\u{2028}text"
+                        , "/some\u{0085}text"
+                        , "/some\u{0001}text"
+                        ]
                 in
                 Expect.equal (List.map (linkifyAnnotation "runbook_url") paths)
                     (List.map (\path -> [ Err (String.join " " (String.words path)) ]) paths)

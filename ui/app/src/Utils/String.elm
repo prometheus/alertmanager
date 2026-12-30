@@ -21,7 +21,8 @@ linkifyAnnotation key value =
             && String.startsWith "/" value
             && not (String.startsWith "//" value)
             && not (String.contains "\\" value)
-            && not (String.any (\c -> Char.toCode c <= 32) value)
+            && (String.words value == [ value ])
+            && not (String.any (\c -> Char.toCode c < 32 || c == '\u{0085}') value)
     then
         [ Ok value ]
 
