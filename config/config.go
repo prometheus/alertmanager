@@ -906,6 +906,13 @@ func (r *Route) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 
+	// An empty item in the list is decoded as a nil route.
+	for _, sr := range r.Routes {
+		if sr == nil {
+			return errors.New("missing route in routes")
+		}
+	}
+
 	for k := range r.Match {
 		if !model.LabelNameRE.MatchString(k) {
 			return fmt.Errorf("invalid label name %q", k)
