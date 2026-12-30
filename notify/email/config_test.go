@@ -23,6 +23,16 @@ import (
 	"go.yaml.in/yaml/v2"
 )
 
+func TestEmailConfigSkipFailedRecipients(t *testing.T) {
+	in := `
+to: 'alerts@example.com'
+skip_failed_recipients: true
+`
+	var cfg EmailConfig
+	require.NoError(t, yaml.UnmarshalStrict([]byte(in), &cfg))
+	require.True(t, cfg.SkipFailedRecipients)
+}
+
 func TestEmailToIsPresent(t *testing.T) {
 	in := `
 to: ''

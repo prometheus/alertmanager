@@ -38,6 +38,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -745,6 +746,12 @@ func TestEmailRejected(t *testing.T) {
 func mockSMTPServer(t *testing.T) (*smtp.Server, net.Listener, error) {
 	t.Helper()
 
+	return mockSMTPServerWithBackend(t, &rejectingBackend{})
+}
+
+func mockSMTPServerWithBackend(t *testing.T, backend smtp.Backend) (*smtp.Server, net.Listener, error) {
+	t.Helper()
+
 	// Listen on the next available high port.
 	l, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
@@ -756,7 +763,7 @@ func mockSMTPServer(t *testing.T) (*smtp.Server, net.Listener, error) {
 		return nil, nil, fmt.Errorf("unexpected address type: %T", l.Addr())
 	}
 
-	s := smtp.NewServer(&rejectingBackend{})
+	s := smtp.NewServer(backend)
 	s.Addr = addr.String()
 	s.WriteTimeout = 10 * time.Second
 	s.ReadTimeout = 10 * time.Second
@@ -794,6 +801,176 @@ func (s *mockSMTPSession) Data(io.Reader) error {
 func (*mockSMTPSession) Reset() {}
 
 func (*mockSMTPSession) Logout() error { return nil }
+
+func TestEmailSkipFailedRecipients(t *testing.T) {
+	permanentErr := &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "User unknown"}
+	transientErr := &smtp.SMTPError{Code: 450, EnhancedCode: smtp.EnhancedCode{4, 2, 0}, Message: "Try again later"}
+
+	for _, tc := range []struct {
+		name         string
+		skip         bool
+		to           string
+		reject       map[string]error
+		wantErr      string
+		wantRetry    bool
+		wantData     bool
+		wantAccepted []string
+		wantFailed   []string
+	}{
+		{
+			name:         "default fails whole notification",
+			to:           "good@example.com, bad@example.com",
+			reject:       map[string]error{"bad@example.com": permanentErr},
+			wantErr:      "send RCPT command",
+			wantRetry:    true,
+			wantAccepted: []string{"good@example.com"},
+		},
+		{
+			name:         "skips permanently rejected recipient",
+			skip:         true,
+			to:           "good@example.com, bad@example.com",
+			reject:       map[string]error{"bad@example.com": permanentErr},
+			wantData:     true,
+			wantAccepted: []string{"good@example.com"},
+			wantFailed:   []string{"bad@example.com"},
+		},
+		{
+			name:         "skips rejected recipient before valid recipient",
+			skip:         true,
+			to:           "bad@example.com, good@example.com",
+			reject:       map[string]error{"bad@example.com": permanentErr},
+			wantData:     true,
+			wantAccepted: []string{"good@example.com"},
+			wantFailed:   []string{"bad@example.com"},
+		},
+		{
+			name:         "retries transient recipient error",
+			skip:         true,
+			to:           "good@example.com, temporary@example.com",
+			reject:       map[string]error{"temporary@example.com": transientErr},
+			wantErr:      "send RCPT command",
+			wantRetry:    true,
+			wantAccepted: []string{"good@example.com"},
+		},
+		{
+			name:       "fails when all recipients are rejected",
+			skip:       true,
+			to:         "bad1@example.com, bad2@example.com",
+			reject:     map[string]error{"bad1@example.com": permanentErr, "bad2@example.com": permanentErr},
+			wantErr:    "all recipients were rejected by the SMTP server",
+			wantFailed: []string{"bad1@example.com", "bad2@example.com"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &rcptRejectingBackend{reject: tc.reject}
+			srv, l, err := mockSMTPServerWithBackend(t, backend)
+			require.NoError(t, err)
+
+			done := make(chan any, 1)
+			go func() {
+				// nolint:testifylint // require cannot be called outside the main goroutine: https://pkg.go.dev/testing#T.FailNow
+				assert.NoError(t, srv.Serve(l))
+				close(done)
+			}()
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = srv.Shutdown(ctx)
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Error("mock SMTP server goroutine failed to close in time")
+				}
+			})
+
+			require.Eventuallyf(t, func() bool {
+				c, err := smtp.Dial(srv.Addr)
+				if err != nil {
+					return false
+				}
+				if err := c.Noop(); err != nil {
+					return false
+				}
+				return c.Close() == nil
+			}, 10*time.Second, 100*time.Millisecond, "mock SMTP server failed to start")
+
+			addr, ok := l.Addr().(*net.TCPAddr)
+			require.True(t, ok)
+			cfg := &EmailConfig{
+				Smarthost:            amcommoncfg.HostPort{Host: addr.IP.String(), Port: strconv.Itoa(addr.Port)},
+				Hello:                "localhost",
+				Headers:              make(map[string]string),
+				From:                 emailFrom,
+				To:                   tc.to,
+				SkipFailedRecipients: tc.skip,
+			}
+			tmpl, firingAlert, err := prepare(cfg)
+			require.NoError(t, err)
+
+			e := New(cfg, tmpl, promslog.NewNopLogger())
+			verdict := e.Notify(context.Background(), firingAlert)
+
+			if tc.wantErr == "" {
+				require.NoError(t, verdict.Err())
+			} else {
+				require.ErrorContains(t, verdict.Err(), tc.wantErr)
+			}
+			require.Equal(t, tc.wantRetry, verdict.ShouldRetry())
+			require.Equal(t, tc.wantFailed, verdict.FailedRecipients())
+
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			require.Equal(t, tc.wantData, backend.dataReceived)
+			require.Equal(t, tc.wantAccepted, backend.accepted)
+		})
+	}
+}
+
+// rcptRejectingBackend rejects the configured recipients at the RCPT stage and
+// records accepted recipients and whether DATA was received.
+type rcptRejectingBackend struct {
+	mu           sync.Mutex
+	reject       map[string]error
+	accepted     []string
+	dataReceived bool
+}
+
+func (b *rcptRejectingBackend) NewSession(c *smtp.Conn) (smtp.Session, error) {
+	return &rcptRejectingSession{backend: b}, nil
+}
+
+type rcptRejectingSession struct {
+	backend *rcptRejectingBackend
+}
+
+func (s *rcptRejectingSession) Mail(string, *smtp.MailOptions) error {
+	return nil
+}
+
+func (s *rcptRejectingSession) Rcpt(to string, _ *smtp.RcptOptions) error {
+	s.backend.mu.Lock()
+	defer s.backend.mu.Unlock()
+	if err, ok := s.backend.reject[to]; ok {
+		return err
+	}
+	s.backend.accepted = append(s.backend.accepted, to)
+	return nil
+}
+
+func (s *rcptRejectingSession) Data(r io.Reader) error {
+	s.backend.mu.Lock()
+	defer s.backend.mu.Unlock()
+	_, err := io.Copy(io.Discard, r)
+	if err != nil {
+		return err
+	}
+	s.backend.dataReceived = true
+	return nil
+}
+
+func (*rcptRejectingSession) Reset() {}
+
+func (*rcptRejectingSession) Logout() error { return nil }
 
 func TestEmailNotifyWithThreading(t *testing.T) {
 	cfgFile := os.Getenv(emailNoAuthConfigVar)

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -57,10 +58,11 @@ const MinTimeout = 10 * time.Second
 
 // NotifyVerdict is the outcome of a notification attempt.
 type NotifyVerdict struct {
-	retry      bool
-	retryAfter time.Duration
-	err        error
-	reason     Reason
+	retry            bool
+	retryAfter       time.Duration
+	err              error
+	reason           Reason
+	failedRecipients []string
 }
 
 // Retry returns the verdict for a notification that failed with err and is
@@ -104,6 +106,19 @@ func (v NotifyVerdict) Delay() time.Duration {
 // Reason returns the failure reason.
 func (v NotifyVerdict) Reason() Reason {
 	return v.reason
+}
+
+// WithFailedRecipients records recipients that were permanently rejected while
+// notifying.
+func (v NotifyVerdict) WithFailedRecipients(recipients ...string) NotifyVerdict {
+	v.failedRecipients = slices.Clone(recipients)
+	return v
+}
+
+// FailedRecipients returns the recipients that were permanently rejected while
+// notifying.
+func (v NotifyVerdict) FailedRecipients() []string {
+	return v.failedRecipients
 }
 
 // Notifier notifies about alerts under constraints of the given context. The
