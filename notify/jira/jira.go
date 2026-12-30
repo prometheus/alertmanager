@@ -414,7 +414,7 @@ func (n *Notifier) doAPIRequestFullPath(ctx context.Context, method, path string
 
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return nil, false, notify.DefaultReason, err
+		return nil, true, notify.DefaultReason, err
 	}
 
 	defer notify.Drain(resp)
