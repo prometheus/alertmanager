@@ -178,6 +178,48 @@ func (b brokenReader) Read([]byte) (int, error) {
 	return 0, fmt.Errorf("some error")
 }
 
+func TestReadBody(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "invalid request", ReadBody(strings.NewReader("invalid request")))
+	require.Empty(t, ReadBody(nil))
+	require.Empty(t, ReadBody(brokenReader{}))
+}
+
+func TestRetryable(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		status    int
+		alsoRetry []int
+		expected  bool
+	}{
+		{status: http.StatusMovedPermanently, expected: false},
+		{status: http.StatusBadRequest, expected: false},
+		{status: http.StatusTooManyRequests, expected: false},
+		{status: http.StatusInternalServerError, expected: true},
+		{status: http.StatusNetworkAuthenticationRequired, expected: true},
+		{status: http.StatusTooManyRequests, alsoRetry: []int{http.StatusForbidden, http.StatusTooManyRequests}, expected: true},
+		{status: http.StatusBadRequest, alsoRetry: []int{http.StatusTooManyRequests}, expected: false},
+		{status: http.StatusInternalServerError, alsoRetry: []int{http.StatusTooManyRequests}, expected: true},
+	} {
+		t.Run(fmt.Sprintf("%d with %v", tc.status, tc.alsoRetry), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.expected, Retryable(tc.status, tc.alsoRetry...))
+		})
+	}
+}
+
+func TestErrorFromStatusCode(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, ErrorFromStatusCode(http.StatusOK, ""))
+	require.NoError(t, ErrorFromStatusCode(http.StatusNoContent, "ignored"))
+	require.EqualError(t, ErrorFromStatusCode(http.StatusBadRequest, ""), "unexpected status code 400")
+	require.EqualError(t, ErrorFromStatusCode(http.StatusServiceUnavailable, "retry later"), "unexpected status code 503: retry later")
+	require.EqualError(t, ErrorFromStatusCode(http.StatusMovedPermanently, ""), "unexpected status code 301")
+}
+
 func TestRetrierCheck(t *testing.T) {
 	for _, tc := range []struct {
 		retrier Retrier

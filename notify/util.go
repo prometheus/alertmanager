@@ -223,7 +223,10 @@ func GetTemplateData(ctx context.Context, tmpl *template.Template, alerts []*ale
 	return data
 }
 
-func readAll(r io.Reader) string {
+// ReadBody returns the content of r, or an empty string if reading fails. It
+// consumes r even if the request succeeded, so a notifier that also parses
+// successful responses must read the body itself.
+func ReadBody(r io.Reader) string {
 	if r == nil {
 		return ""
 	}
@@ -232,6 +235,24 @@ func readAll(r io.Reader) string {
 		return ""
 	}
 	return string(bs)
+}
+
+// Retryable reports whether a request that failed with statusCode should be
+// retried. This is the case for 5xx and any status code in alsoRetry.
+func Retryable(statusCode int, alsoRetry ...int) bool {
+	return statusCode/100 == 5 || slices.Contains(alsoRetry, statusCode)
+}
+
+// ErrorFromStatusCode returns an error containing details unless statusCode is
+// 2xx.
+func ErrorFromStatusCode(statusCode int, details string) error {
+	if statusCode/100 == 2 {
+		return nil
+	}
+	if details == "" {
+		return fmt.Errorf("unexpected status code %d", statusCode)
+	}
+	return fmt.Errorf("unexpected status code %d: %s", statusCode, details)
 }
 
 // Retrier knows when to retry an HTTP request to a receiver. 2xx status codes
@@ -285,7 +306,7 @@ func (r *Retrier) Check(statusCode int, body io.Reader) (bool, error) {
 	if r.CustomDetailsFunc != nil {
 		details = r.CustomDetailsFunc(statusCode, body)
 	} else {
-		details = readAll(body)
+		details = ReadBody(body)
 	}
 	if details != "" {
 		s = fmt.Sprintf("%s: %s", s, details)
