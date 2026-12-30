@@ -36,9 +36,27 @@ type Alert struct {
 	UpdatedAt time.Time
 	Timeout   bool
 
+	// Original end time on a firing alert copied for notification.
+	notificationEndsAt time.Time
+
 	// The fingerprint of Labels, computed once by New. The labels must not
 	// be modified after construction.
 	fingerprint model.Fingerprint
+}
+
+// FreezeFiring keeps a firing alert from resolving during notification.
+// It must only be called on the dispatcher's copy of the alert.
+func (a *Alert) FreezeFiring() {
+	a.notificationEndsAt = a.EndsAt
+	a.EndsAt = time.Time{}
+}
+
+// NotificationEndsAt returns the end time before the alert was frozen.
+func (a *Alert) NotificationEndsAt() time.Time {
+	if !a.notificationEndsAt.IsZero() {
+		return a.notificationEndsAt
+	}
+	return a.EndsAt
 }
 
 // New returns an Alert wrapping the given model.Alert. All Alerts must be

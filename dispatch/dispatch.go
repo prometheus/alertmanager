@@ -1063,11 +1063,10 @@ func (ag *aggrGroup) flush(notify func(...*alert.Alert) bool) {
 	)
 	for _, alrt := range alerts {
 		a := *alrt
-		// Ensure that alerts don't resolve as time move forwards.
 		if a.ResolvedAt(now) {
 			resolvedSlice = append(resolvedSlice, &a)
 		} else {
-			a.EndsAt = time.Time{}
+			a.FreezeFiring()
 		}
 		alertsSlice = append(alertsSlice, &a)
 	}

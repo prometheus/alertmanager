@@ -218,6 +218,11 @@ func GetTemplateData(ctx context.Context, tmpl *template.Template, alerts []*ale
 		notificationReason = ReasonUnknown
 	}
 	data := tmpl.Data(recv, groupLabels, routeLabels, notificationReason.String(), alerts...)
+	// Restore end times only after Data has determined the group and alert
+	// statuses. Data preserves the order of the alerts sent to this receiver.
+	for i, a := range alerts {
+		data.Alerts[i].EndsAt = a.NotificationEndsAt()
+	}
 	// Route labels are pre-rendered by the dispatcher; don't execute them again.
 	template.MarkRouteLabelsRendered(data)
 	return data
