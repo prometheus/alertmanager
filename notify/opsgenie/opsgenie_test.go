@@ -15,11 +15,13 @@ package opsgenie
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,6 +339,73 @@ func TestOpsGenieApiKeyFile(t *testing.T) {
 	requests, _, err := notifierWithUpdate.createRequests(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "GenieKey my_secret_api_key", requests[0].Header.Get("Authorization"))
+}
+
+func TestOpsGenieTruncation(t *testing.T) {
+	u, err := url.Parse("https://test-opsgenie-url")
+	require.NoError(t, err)
+	ctx := notify.WithGroupKey(context.Background(), "1")
+	notifier, err := New(&OpsGenieConfig{
+		Message:      `{{ .CommonLabels.Message }}`,
+		Description:  `{{ .CommonLabels.Description }}`,
+		Note:         `{{ .CommonLabels.Note }}`,
+		UpdateAlerts: true,
+		APIKey:       "test-api-key",
+		APIURL:       &amcommoncfg.URL{URL: u},
+		HTTPConfig:   &commoncfg.HTTPClientConfig{},
+	}, test.CreateTmpl(t), promslog.NewNopLogger())
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		title                 string
+		message, desc, note   string
+		wantMessage, wantDesc string
+		wantNote              string
+	}{
+		{
+			title:       "long multibyte values are cut at the limit in runes",
+			message:     strings.Repeat("é", maxMessageLenRunes+10),
+			desc:        strings.Repeat("日", maxDescriptionLenRunes+10),
+			note:        strings.Repeat("ü", maxNoteLenRunes+10),
+			wantMessage: strings.Repeat("é", maxMessageLenRunes-1) + "…",
+			wantDesc:    strings.Repeat("日", maxDescriptionLenRunes-1) + "…",
+			wantNote:    strings.Repeat("ü", maxNoteLenRunes-1) + "…",
+		},
+		{
+			title:       "values at the limit are untouched",
+			message:     strings.Repeat("é", maxMessageLenRunes),
+			desc:        strings.Repeat("日", maxDescriptionLenRunes),
+			note:        strings.Repeat("ü", maxNoteLenRunes),
+			wantMessage: strings.Repeat("é", maxMessageLenRunes),
+			wantDesc:    strings.Repeat("日", maxDescriptionLenRunes),
+			wantNote:    strings.Repeat("ü", maxNoteLenRunes),
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			alrt := alert.New(model.Alert{
+				StartsAt: time.Now(),
+				EndsAt:   time.Now().Add(time.Hour),
+				Labels: model.LabelSet{
+					"Message":     model.LabelValue(tc.message),
+					"Description": model.LabelValue(tc.desc),
+					"Note":        model.LabelValue(tc.note),
+				},
+			}, time.Time{}, false)
+			requests, _, err := notifier.createRequests(ctx, alrt)
+			require.NoError(t, err)
+			require.Len(t, requests, 3)
+
+			var create opsGenieCreateMessage
+			require.NoError(t, json.Unmarshal([]byte(readBody(t, requests[0])), &create))
+			require.Equal(t, tc.wantMessage, create.Message)
+			require.Equal(t, tc.wantDesc, create.Description)
+			require.Equal(t, tc.wantNote, create.Note)
+
+			var update opsGenieUpdateDescriptionMessage
+			require.NoError(t, json.Unmarshal([]byte(readBody(t, requests[2])), &update))
+			require.Equal(t, tc.wantDesc, update.Description)
+		})
+	}
 }
 
 func readBody(t *testing.T, r *http.Request) string {
