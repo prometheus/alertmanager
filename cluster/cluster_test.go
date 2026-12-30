@@ -15,6 +15,9 @@ package cluster
 
 import (
 	"context"
+	"log/slog"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -437,4 +440,68 @@ func testPeerNames(t *testing.T, name1, name2 string) {
 		require.Eventually(t, func() bool { return p2.ClusterSize() == 2 }, 5*time.Second, time.Second)
 		require.NotEqual(t, p1.Name(), p2.Name(), "peers should have different names")
 	}
+}
+
+type recordingHandler struct {
+	level   slog.Level
+	records []slog.Record
+}
+
+func (h *recordingHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.level }
+
+func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	h.records = append(h.records, r)
+	return nil
+}
+
+func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *recordingHandler) WithGroup(string) slog.Handler { return h }
+
+func TestMemberlistLogWriter(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		line  string
+		level slog.Level
+		msg   string
+	}{
+		{"[DEBUG] memberlist: Stream connection from=127.0.0.1:1234", slog.LevelDebug, "memberlist: Stream connection from=127.0.0.1:1234"},
+		{"[INFO] memberlist: Marking node-b as failed", slog.LevelInfo, "memberlist: Marking node-b as failed"},
+		{"[WARN] memberlist: Was able to connect to node-b over TCP but UDP probes failed, network may be misconfigured", slog.LevelWarn, "memberlist: Was able to connect to node-b over TCP but UDP probes failed, network may be misconfigured"},
+		{"[ERR] memberlist: Failed to send ping: write: broken pipe", slog.LevelError, "memberlist: Failed to send ping: write: broken pipe"},
+		{"[ERROR] memberlist: Failed to push local state", slog.LevelError, "memberlist: Failed to push local state"},
+		// Lines without a known tag keep the previous debug level.
+		{"memberlist: no tag", slog.LevelDebug, "memberlist: no tag"},
+		{"[TRACE] memberlist: unknown tag", slog.LevelDebug, "[TRACE] memberlist: unknown tag"},
+		{"[WARN]no space", slog.LevelDebug, "[WARN]no space"},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			t.Parallel()
+
+			h := &recordingHandler{level: slog.LevelDebug}
+			newMemberlistLogger(h).Printf("%s", tc.line)
+
+			require.Len(t, h.records, 1)
+			r := h.records[0]
+			require.Equal(t, tc.level, r.Level)
+			require.Equal(t, tc.msg, r.Message)
+
+			frame, _ := runtime.CallersFrames([]uintptr{r.PC}).Next()
+			require.Equal(t, "cluster_test.go", filepath.Base(frame.File), "record must point to the caller of the logger")
+		})
+	}
+
+	t.Run("filtered by level", func(t *testing.T) {
+		t.Parallel()
+
+		h := &recordingHandler{level: slog.LevelInfo}
+		l := newMemberlistLogger(h)
+		l.Printf("[DEBUG] memberlist: debug")
+		l.Printf("memberlist: no tag")
+		l.Printf("[WARN] memberlist: warn")
+
+		require.Len(t, h.records, 1)
+		require.Equal(t, slog.LevelWarn, h.records[0].Level)
+	})
 }

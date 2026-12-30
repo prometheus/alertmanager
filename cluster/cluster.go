@@ -14,12 +14,15 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,7 +236,7 @@ func Create(
 	cfg.TCPTimeout = tcpTimeout
 	cfg.ProbeTimeout = probeTimeout
 	cfg.ProbeInterval = probeInterval
-	cfg.Logger = slog.NewLogLogger(l.Handler(), slog.LevelDebug)
+	cfg.Logger = newMemberlistLogger(l.Handler())
 	cfg.GossipNodes = retransmit
 	cfg.UDPBufferSize = MaxGossipPacketSize
 	cfg.Label = label
@@ -859,4 +862,56 @@ func removeOldPeer(old []peer, addr string) []peer {
 	}
 
 	return new
+}
+
+// memberlistLevels maps the level tags that memberlist puts at the start of
+// its log lines to slog levels.
+var memberlistLevels = []struct {
+	tag   []byte
+	level slog.Level
+}{
+	{[]byte("[DEBUG] "), slog.LevelDebug},
+	{[]byte("[INFO] "), slog.LevelInfo},
+	{[]byte("[WARN] "), slog.LevelWarn},
+	{[]byte("[ERR] "), slog.LevelError},
+	{[]byte("[ERROR] "), slog.LevelError},
+}
+
+// memberlistLogWriter passes memberlist log lines to a slog handler. The level
+// tag at the start of a line sets the level of the record and is removed from
+// the message. Lines without a known tag are logged at debug level.
+type memberlistLogWriter struct {
+	h slog.Handler
+}
+
+// newMemberlistLogger returns a logger for memberlist.Config.Logger that
+// writes to h.
+func newMemberlistLogger(h slog.Handler) *log.Logger {
+	return log.New(&memberlistLogWriter{h: h}, "", 0)
+}
+
+func (w *memberlistLogWriter) Write(buf []byte) (int, error) {
+	origLen := len(buf)
+	buf = bytes.TrimSuffix(buf, []byte{'\n'})
+
+	level := slog.LevelDebug
+	for _, l := range memberlistLevels {
+		if rest, ok := bytes.CutPrefix(buf, l.tag); ok {
+			buf, level = rest, l.level
+			break
+		}
+	}
+
+	ctx := context.Background()
+	if !w.h.Enabled(ctx, level) {
+		return origLen, nil
+	}
+
+	// Skip [runtime.Callers, w.Write, log.Logger.Output, log.Logger.Printf]
+	// so that the record points to the memberlist call site.
+	var pcs [1]uintptr
+	runtime.Callers(4, pcs[:])
+
+	r := slog.NewRecord(time.Now(), level, string(buf), pcs[0])
+	return origLen, w.h.Handle(ctx, r)
 }
