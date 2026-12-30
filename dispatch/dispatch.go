@@ -68,7 +68,6 @@ type Dispatcher struct {
 
 	timeout func(time.Duration) time.Duration
 
-	loaded   chan struct{}
 	finished sync.WaitGroup
 	ctx      context.Context
 	cancel   func()
@@ -199,7 +198,6 @@ func NewDispatcher(
 		propagator:          otel.GetTextMapPropagator(),
 	}
 	disp.state.Store(DispatcherStateUnknown)
-	disp.loaded = make(chan struct{})
 	disp.ctx, disp.cancel = context.WithCancel(eventrecorder.WithEventRecording(context.Background()))
 
 	if metrics != nil && metrics.alertsCollector != nil {
@@ -210,13 +208,12 @@ func NewDispatcher(
 	return disp
 }
 
-// Run starts dispatching alerts incoming via the updates channel.
-func (d *Dispatcher) Run(dispatchStartTime time.Time) {
+// Start routes the current alerts before it returns and later ones in the
+// background. It must not be called concurrently with Stop.
+func (d *Dispatcher) Start(dispatchStartTime time.Time) {
 	if !d.state.CompareAndSwap(DispatcherStateUnknown, DispatcherStateWaitingToStart) {
 		return
 	}
-	d.finished.Add(1)
-	defer d.finished.Done()
 
 	d.logger.Debug("preparing to start", "startTime", dispatchStartTime)
 	d.startTimer = time.NewTimer(time.Until(dispatchStartTime))
@@ -228,18 +225,11 @@ func (d *Dispatcher) Run(dispatchStartTime time.Time) {
 	for _, alrt := range initalAlerts {
 		d.routeAlert(d.ctx, alrt)
 	}
-	close(d.loaded)
 
 	d.run(its)
 }
 
 func (d *Dispatcher) run(its []provider.AlertIterator) {
-	defer func() {
-		for _, it := range its {
-			it.Close()
-		}
-	}()
-
 	// Start maintenance goroutine
 	d.finished.Go(func() {
 		ticker := time.NewTicker(d.maintenanceInterval)
@@ -281,6 +271,7 @@ func (d *Dispatcher) run(its []provider.AlertIterator) {
 	// an alert on the same shard, so they are routed in order.
 	for workerID, it := range its {
 		d.finished.Go(func() {
+			defer it.Close()
 			d.logger.Debug("starting alert ingestion worker", "workerID", workerID)
 
 			alertCh := it.Next()
@@ -314,7 +305,6 @@ func (d *Dispatcher) run(its []provider.AlertIterator) {
 			}
 		})
 	}
-	<-d.ctx.Done()
 }
 
 func (d *Dispatcher) routeAlert(ctx context.Context, alrt *alert.Alert) {
@@ -361,14 +351,6 @@ func (d *Dispatcher) doMaintenance() {
 			return true
 		})
 	}
-}
-
-func (d *Dispatcher) WaitForLoading() {
-	<-d.loaded
-}
-
-func (d *Dispatcher) LoadingDone() <-chan struct{} {
-	return d.loaded
 }
 
 // AlertFilter decides whether an alert belongs in a Groups result and returns
@@ -428,12 +410,7 @@ func (ag AlertGroups) Less(i, j int) bool {
 func (ag AlertGroups) Len() int { return len(ag) }
 
 // Groups returns a slice of AlertGroups from the dispatcher's internal state.
-func (d *Dispatcher) Groups(ctx context.Context, routeFilter func(*Route) bool, alertFilter AlertFilter) (AlertGroups, map[model.Fingerprint][]string, error) {
-	select {
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	case <-d.LoadingDone():
-	}
+func (d *Dispatcher) Groups(routeFilter func(*Route) bool, alertFilter AlertFilter) (AlertGroups, map[model.Fingerprint][]string, error) {
 	groups := AlertGroups{}
 
 	// Keep a list of receivers for an alert to prevent checking each alert

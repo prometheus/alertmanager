@@ -132,8 +132,7 @@ func TestGroupsTimeIntervalEvaluation(t *testing.T) {
 				}
 				d := NewDispatcher(alerts, route, nil, muter, nil, testMaintenanceInterval, nil, logger, recorder, nil, nil)
 				// Populate groups without running the notification pipeline.
-				go d.Run(time.Now().Add(time.Hour))
-				d.WaitForLoading()
+				d.Start(time.Now().Add(time.Hour))
 				defer d.Stop()
 				if tc.zeroCount {
 					// Reproduce the window after publishing a group but before
@@ -143,7 +142,7 @@ func TestGroupsTimeIntervalEvaluation(t *testing.T) {
 				for range 2 {
 					calls = 0
 					queryTime = time.Now()
-					groups, _, err := d.Groups(t.Context(), func(*Route) bool { return !tc.rejectRoute }, func(_ *alert.Alert, now time.Time) (alert.AlertStatus, bool) {
+					groups, _, err := d.Groups(func(*Route) bool { return !tc.rejectRoute }, func(_ *alert.Alert, now time.Time) (alert.AlertStatus, bool) {
 						require.Equal(t, queryTime, now)
 						return alert.AlertStatus{}, !tc.rejectAlerts
 					})
