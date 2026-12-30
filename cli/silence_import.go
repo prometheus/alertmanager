@@ -89,10 +89,12 @@ func (c *silenceImportCmd) bulkImport(ctx context.Context, _ *kingpin.ParseConte
 	}
 
 	dec := json.NewDecoder(input)
-	// read open square bracket
-	_, err = dec.Token()
+	tok, err := dec.Token()
 	if err != nil {
 		return fmt.Errorf("couldn't unmarshal input data, is it JSON?: %w", err)
+	}
+	if tok != json.Delim('[') {
+		return errors.New("couldn't unmarshal input data: expected a JSON array of silences")
 	}
 
 	amclient := NewAlertmanagerClient(alertmanagerURL)
@@ -144,6 +146,11 @@ func (c *silenceImportCmd) bulkImport(ctx context.Context, _ *kingpin.ParseConte
 
 		silencec <- &s
 		count++
+	}
+
+	// More can also return false at EOF or before a mismatched closing delimiter.
+	if _, err := dec.Token(); err != nil {
+		return fmt.Errorf("couldn't unmarshal input data, is it JSON?: %w", err)
 	}
 
 	closeChannels()
