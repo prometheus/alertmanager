@@ -986,6 +986,97 @@ func TestGlobalAndLocalHTTPConfig(t *testing.T) {
 	}
 }
 
+func TestGlobalNullHTTPConfig(t *testing.T) {
+	t.Parallel()
+
+	defaultHTTPConfig := commoncfg.DefaultHTTPClientConfig
+	tests := []struct {
+		name  string
+		input string
+		check func(t *testing.T, cfg *Config)
+	}{
+		{
+			name: "empty global http_config with slack receiver",
+			input: `
+global:
+  http_config:
+route:
+  receiver: default
+receivers:
+- name: default
+  slack_configs:
+  - api_url: https://example.com/webhook
+`,
+			check: func(t *testing.T, cfg *Config) {
+				require.Equal(t, &defaultHTTPConfig, cfg.Receivers[0].SlackConfigs[0].HTTPConfig)
+			},
+		},
+		{
+			name: "null global http_config with msteamsv2 receiver",
+			input: `
+global:
+  http_config: null
+route:
+  receiver: default
+receivers:
+- name: default
+  msteamsv2_configs:
+  - webhook_url: https://example.webhook.office.com/webhookb2/test
+`,
+			check: func(t *testing.T, cfg *Config) {
+				require.Equal(t, &defaultHTTPConfig, cfg.Receivers[0].MSTeamsV2Configs[0].HTTPConfig)
+			},
+		},
+		{
+			name: "null global http_config with partial msteamsv2 http_config",
+			input: `
+global:
+  http_config: null
+route:
+  receiver: default
+receivers:
+- name: default
+  msteamsv2_configs:
+  - webhook_url: https://example.webhook.office.com/webhookb2/test
+    http_config:
+      follow_redirects: false
+`,
+			check: func(t *testing.T, cfg *Config) {
+				hc := cfg.Receivers[0].MSTeamsV2Configs[0].HTTPConfig
+				require.NotNil(t, hc)
+				require.False(t, hc.FollowRedirects)
+				require.True(t, hc.EnableHTTP2)
+			},
+		},
+		{
+			name: "empty global http_config with webhook receiver",
+			input: `
+global:
+  http_config:
+route:
+  receiver: default
+receivers:
+- name: default
+  webhook_configs:
+  - url: https://example.com/webhook
+`,
+			check: func(t *testing.T, cfg *Config) {
+				require.Equal(t, &defaultHTTPConfig, cfg.Receivers[0].WebhookConfigs[0].HTTPConfig)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := Load(tc.input)
+			require.NoError(t, err)
+			require.Equal(t, &defaultHTTPConfig, cfg.Global.HTTPConfig)
+			tc.check(t, cfg)
+		})
+	}
+}
+
 func TestSMTPHello(t *testing.T) {
 	c, err := LoadFile("testdata/conf.good.yml")
 	if err != nil {
