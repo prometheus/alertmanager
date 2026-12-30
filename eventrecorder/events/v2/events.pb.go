@@ -655,13 +655,19 @@ func (x *GroupedAlert) GetDetails() *Alert {
 
 // AlertGroupInfo describes an alert's aggregation group context.
 type AlertGroupInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	GroupKey      string                 `protobuf:"bytes,1,opt,name=group_key,json=groupKey,proto3" json:"group_key,omitempty"`
-	GroupLabels   map[string]string      `protobuf:"bytes,2,rep,name=group_labels,json=groupLabels,proto3" json:"group_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	GroupId       string                 `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	ReceiverName  string                 `protobuf:"bytes,4,opt,name=receiver_name,json=receiverName,proto3" json:"receiver_name,omitempty"`
-	Matchers      []*Matcher             `protobuf:"bytes,5,rep,name=matchers,proto3" json:"matchers,omitempty"`
-	GroupUuid     string                 `protobuf:"bytes,6,opt,name=group_uuid,json=groupUuid,proto3" json:"group_uuid,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	GroupKey     string                 `protobuf:"bytes,1,opt,name=group_key,json=groupKey,proto3" json:"group_key,omitempty"`
+	GroupLabels  map[string]string      `protobuf:"bytes,2,rep,name=group_labels,json=groupLabels,proto3" json:"group_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	GroupId      string                 `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	ReceiverName string                 `protobuf:"bytes,4,opt,name=receiver_name,json=receiverName,proto3" json:"receiver_name,omitempty"`
+	Matchers     []*Matcher             `protobuf:"bytes,5,rep,name=matchers,proto3" json:"matchers,omitempty"`
+	GroupUuid    string                 `protobuf:"bytes,6,opt,name=group_uuid,json=groupUuid,proto3" json:"group_uuid,omitempty"`
+	// Identifier of the aggregation the group belongs to. Together with
+	// group_labels it identifies the group, unless routes with the same
+	// matchers and receiver differ only in their timings, time intervals or
+	// labels. It is the same on all the members of a cluster with the same
+	// configuration, unlike group_uuid.
+	Aggregation   string `protobuf:"bytes,7,opt,name=aggregation,proto3" json:"aggregation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -734,6 +740,13 @@ func (x *AlertGroupInfo) GetMatchers() []*Matcher {
 func (x *AlertGroupInfo) GetGroupUuid() string {
 	if x != nil {
 		return x.GroupUuid
+	}
+	return ""
+}
+
+func (x *AlertGroupInfo) GetAggregation() string {
+	if x != nil {
+		return x.Aggregation
 	}
 	return ""
 }
@@ -1655,7 +1668,7 @@ const file_events_v2_events_proto_rawDesc = "" +
 	"\vfingerprint\x18\x01 \x01(\x04R\vfingerprint\x12/\n" +
 	"\adetails\x18\x02 \x01(\v2\x10.events.v2.AlertH\x00R\adetails\x88\x01\x01B\n" +
 	"\n" +
-	"\b_details\"\xcb\x02\n" +
+	"\b_details\"\xed\x02\n" +
 	"\x0eAlertGroupInfo\x12\x1b\n" +
 	"\tgroup_key\x18\x01 \x01(\tR\bgroupKey\x12M\n" +
 	"\fgroup_labels\x18\x02 \x03(\v2*.events.v2.AlertGroupInfo.GroupLabelsEntryR\vgroupLabels\x12\x19\n" +
@@ -1663,7 +1676,8 @@ const file_events_v2_events_proto_rawDesc = "" +
 	"\rreceiver_name\x18\x04 \x01(\tR\freceiverName\x12.\n" +
 	"\bmatchers\x18\x05 \x03(\v2\x12.events.v2.MatcherR\bmatchers\x12\x1d\n" +
 	"\n" +
-	"group_uuid\x18\x06 \x01(\tR\tgroupUuid\x1a>\n" +
+	"group_uuid\x18\x06 \x01(\tR\tgroupUuid\x12 \n" +
+	"\vaggregation\x18\a \x01(\tR\vaggregation\x1a>\n" +
 	"\x10GroupLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\";\n" +

@@ -270,6 +270,7 @@ func TestWebhookDefaultPayload(t *testing.T) {
 	tmpl := test.CreateTmpl(t)
 	ctx := notify.WithGroupKey(context.Background(), "{}:{alertname=\"test1\"}")
 	ctx = notify.WithReceiverName(ctx, "test_receiver")
+	ctx = notify.WithAggregationID(ctx, "aggregation-1")
 	data := notify.GetTemplateData(ctx, tmpl, alerts, promslog.NewNopLogger())
 
 	msg := &Message{
@@ -287,6 +288,7 @@ func TestWebhookDefaultPayload(t *testing.T) {
 
 	require.NotEmpty(t, capturedPayload)
 	require.JSONEq(t, buf.String(), string(capturedPayload))
+	require.Contains(t, string(capturedPayload), `"aggregation":"aggregation-1"`)
 }
 
 func TestWebhookCustomPayloadMap(t *testing.T) {

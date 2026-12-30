@@ -126,10 +126,11 @@ type Notification struct {
 }
 
 // NewAlertGroup snapshots aggregation-group metadata.
-func NewAlertGroup(groupKey string, groupLabels model.LabelSet, groupID, receiverName string, matchers labels.Matchers, groupUUID string) AlertGroup {
+func NewAlertGroup(groupKey string, groupLabels model.LabelSet, groupID, receiverName string, matchers labels.Matchers, groupUUID, aggregation string) AlertGroup {
 	return AlertGroup{message: &events.AlertGroupInfo{
 		GroupKey: groupKey, GroupLabels: labelSetMap(groupLabels), GroupId: groupID,
 		ReceiverName: receiverName, Matchers: matchersToEvents(matchers), GroupUuid: groupUUID,
+		Aggregation: aggregation,
 	}}
 }
 

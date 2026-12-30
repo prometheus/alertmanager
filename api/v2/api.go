@@ -495,6 +495,7 @@ func (api *API) getAlertGroupsHandler(params alertgroup_ops.GetAlertGroupsParams
 			Receiver:    &open_api_models.ReceiverReference{Name: &alertGroup.Receiver},
 			Labels:      ModelLabelSetToAPILabelSet(alertGroup.Labels),
 			RouteLabels: ModelLabelSetToAPILabelSet(alertGroup.RouteLabels),
+			Aggregation: alertGroup.AggregationID,
 			Alerts:      make([]*open_api_models.GettableAlert, 0, len(alertGroup.Alerts)),
 		}
 

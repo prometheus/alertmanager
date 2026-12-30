@@ -24,6 +24,7 @@ type alias AlertGroup =
     { labels : Dict String String
     , routeLabels : Dict String String
     , receiver : ReceiverReference
+    , aggregation : Maybe String
     , alerts : List GettableAlert
     }
 
@@ -34,6 +35,7 @@ decoder =
         |> required "labels" (Decode.dict Decode.string)
         |> required "routeLabels" (Decode.dict Decode.string)
         |> required "receiver" ReceiverReference.decoder
+        |> optional "aggregation" (Decode.nullable Decode.string) Nothing
         |> required "alerts" (Decode.list GettableAlert.decoder)
 
 
@@ -43,5 +45,6 @@ encoder model =
         [ ( "labels", Encode.dict identity Encode.string model.labels )
         , ( "routeLabels", Encode.dict identity Encode.string model.routeLabels )
         , ( "receiver", ReceiverReference.encoder model.receiver )
+        , ( "aggregation", Maybe.withDefault Encode.null (Maybe.map Encode.string model.aggregation) )
         , ( "alerts", Encode.list GettableAlert.encoder model.alerts )
         ]

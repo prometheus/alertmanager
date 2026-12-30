@@ -2067,6 +2067,7 @@ endpoint:
 {
   "version": "4",
   "groupKey": <string>,              // key identifying the group of alerts (e.g. to deduplicate)
+  "aggregation": <string>,           // opaque identifier of the aggregation the group belongs to, derived from the route's matchers, receiver and group_by; with groupLabels it identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels
   "truncatedAlerts": <int>,          // how many alerts have been truncated due to "max_alerts"
   "status": "<resolved|firing>",
   "receiver": <string>,

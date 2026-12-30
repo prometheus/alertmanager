@@ -28,6 +28,8 @@ Note that some fields are evaluated as text, and others as HTML which will affec
 | CommonLabels | [KV](#kv) | The labels common to all of the alerts. |
 | CommonAnnotations | [KV](#kv) | Set of common annotations to all of the alerts. Used for longer additional strings of information about the alert. |
 | RouteLabels | [KV](#kv) | The route [`labels`](configuration.md#route) attached to this alert group. Usually accessed via the `routeLabels` function below. |
+| GroupKey | string | The key of the alert group, as in the `groupKey` field of webhook payloads and in logs: the route's matchers from the root down and the group labels. Routes with the same matchers produce groups with the same key, so it does not identify a group on its own. |
+| Aggregation | string | Opaque identifier of the aggregation the group belongs to, derived from the route's matchers, receiver and `group_by`, so it does not change with the other options of the route. Together with `GroupLabels`, it identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels. |
 | ExternalURL | string | Backlink to the Alertmanager that sent the notification. |
 
 The `Alerts` type exposes functions for filtering alerts:
