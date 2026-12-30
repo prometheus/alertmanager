@@ -388,11 +388,18 @@ func TestSystemdNotifyTimeout(t *testing.T) {
 }
 
 // fillSystemdQueue sends datagrams until the kernel reports the receive queue full.
-// Queued datagrams are charged to the sender's SO_SNDBUF, which fills before a
-// 512-entry queue does, so senders are replaced until a fresh one gets EAGAIN at once.
+// Queued datagrams are charged to the sender's SO_SNDBUF, which can fill before
+// the receiver's queue (net.unix.max_dgram_qlen) does, so senders are replaced
+// until a fresh one gets EAGAIN at once. The queue admits max_dgram_qlen+1
+// datagrams, which bounds the loop.
 func fillSystemdQueue(t *testing.T, conn *net.UnixConn) {
 	t.Helper()
-	for {
+	qlen, err := os.ReadFile("/proc/sys/net/unix/max_dgram_qlen")
+	require.NoError(t, err)
+	maxQueued, err := strconv.Atoi(strings.TrimSpace(string(qlen)))
+	require.NoError(t, err)
+	maxQueued++
+	for total := 0; ; {
 		sender, err := net.DialUnix("unixgram", nil, conn.LocalAddr().(*net.UnixAddr))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, sender.Close()) })
@@ -411,6 +418,9 @@ func fillSystemdQueue(t *testing.T, conn *net.UnixConn) {
 		require.ErrorIs(t, writeErr, syscall.EAGAIN)
 		if sent == 0 {
 			return
+		}
+		if total += sent; total > maxQueued {
+			t.Fatalf("sent %d datagrams, more than net.unix.max_dgram_qlen+1 = %d, and the receive queue never reported full", total, maxQueued)
 		}
 	}
 }
