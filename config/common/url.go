@@ -17,11 +17,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/url"
 	"strings"
 
 	commoncfg "github.com/prometheus/common/config"
+
+	"github.com/prometheus/alertmanager/template"
 )
 
 const SecretToken = "<secret>"
@@ -158,11 +159,12 @@ func ContainsTemplating(s string) (bool, error) {
 		return false, nil
 	}
 	// If it contains template syntax, validate it's actually a valid templ.
-	_, err := template.New("").Parse(s)
+	tmpl, err := template.New()
 	if err != nil {
 		return true, err
 	}
-	return true, nil
+	_, err = tmpl.ParseText(s)
+	return true, err
 }
 
 // SecretTemplateURL is a Secret string that represents a URL which may contain

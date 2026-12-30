@@ -1479,6 +1479,19 @@ func TestSlackGlobalAppToken(t *testing.T) {
 	if fifthConfig.APIURL.String() != apiURL || fifthConfig.APIURLFile != "" {
 		t.Fatalf("Invalid Slack URL: %s\nExpected: %s", fifthConfig.APIURL.String(), apiURL)
 	}
+
+	// A local webhook URL file is kept and the global app token is not inherited.
+	apiURLFile := "/etc/alertmanager/slack-webhook-url"
+	sixthConfig := conf.Receivers[0].SlackConfigs[5]
+	if sixthConfig.APIURL != nil || sixthConfig.APIURLFile != apiURLFile {
+		t.Fatalf("Invalid Slack URL: %s, URL file: %s\nExpected URL file: %s", sixthConfig.APIURL, sixthConfig.APIURLFile, apiURLFile)
+	}
+	if sixthConfig.AppToken != "" || sixthConfig.AppTokenFile != "" {
+		t.Fatalf("Invalid Slack App token: %q, token file: %q\nExpected none", sixthConfig.AppToken, sixthConfig.AppTokenFile)
+	}
+	if sixthConfig.HTTPConfig == nil || sixthConfig.HTTPConfig.Authorization != nil {
+		t.Fatalf("Unexpected Slack App authorization: %v", sixthConfig.HTTPConfig)
+	}
 }
 
 func TestSlackNoAPIURL(t *testing.T) {
@@ -1734,6 +1747,11 @@ func TestSecretTemplURL(t *testing.T) {
 			errorMsg:    "invalid template syntax",
 		},
 		{
+			name:        "templated URL with default function",
+			input:       `"http://example.com/{{ .GroupLabels.alertname | toUpper }}"`,
+			expectError: false,
+		},
+		{
 			name:        "empty string",
 			input:       `""`,
 			expectError: false,
@@ -1747,7 +1765,7 @@ func TestSecretTemplURL(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var u SecretTemplateURL
+			var u amcommoncfg.SecretTemplateURL
 			err := yaml.Unmarshal([]byte(tc.input), &u)
 
 			if tc.expectError {
@@ -1764,7 +1782,7 @@ func TestSecretTemplURL(t *testing.T) {
 
 func TestSecretTemplURLMarshaling(t *testing.T) {
 	t.Run("marshals to secret token by default", func(t *testing.T) {
-		u := SecretTemplateURL("http://example.com/secret")
+		u := amcommoncfg.SecretTemplateURL("http://example.com/secret")
 
 		yamlOut, err := yaml.Marshal(&u)
 		require.NoError(t, err)
@@ -1779,7 +1797,7 @@ func TestSecretTemplURLMarshaling(t *testing.T) {
 		commoncfg.MarshalSecretValue = true
 		defer func() { commoncfg.MarshalSecretValue = false }()
 
-		u := SecretTemplateURL("http://example.com/secret")
+		u := amcommoncfg.SecretTemplateURL("http://example.com/secret")
 
 		yamlOut, err := yaml.Marshal(&u)
 		require.NoError(t, err)
@@ -1791,7 +1809,7 @@ func TestSecretTemplURLMarshaling(t *testing.T) {
 	})
 
 	t.Run("empty URL marshals to empty", func(t *testing.T) {
-		u := SecretTemplateURL("")
+		u := amcommoncfg.SecretTemplateURL("")
 
 		yamlOut, err := yaml.Marshal(&u)
 		require.NoError(t, err)

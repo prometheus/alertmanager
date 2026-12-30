@@ -84,10 +84,10 @@ func TestInhibitRuleSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	target, err := labels.NewMatcher(labels.MatchEqual, "severity", "warning")
 	require.NoError(t, err)
-	equal := map[model.LabelName]struct{}{"cluster": {}, "alertname": {}}
+	equal := []model.LabelName{"cluster", "alertname"}
 
 	rule := NewInhibitRule("my-rule", labels.Matchers{source}, labels.Matchers{target}, equal)
-	delete(equal, "cluster")
+	equal[0] = "changed"
 
 	require.Equal(t, "my-rule", rule.message.Name)
 	require.Equal(t, []string{"alertname", "cluster"}, rule.message.EqualLabels)
@@ -102,7 +102,7 @@ func TestEventTypeName(t *testing.T) {
 
 func TestConstructorsHandleNilMatchers(t *testing.T) {
 	require.NotPanics(t, func() {
-		group := NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "")
+		group := NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", "")
 		require.Empty(t, group.message.Matchers)
 		event := NewSilenceCreatedEvent(&silencepb.Silence{
 			Matchers:            []*silencepb.Matcher{nil},
@@ -137,14 +137,56 @@ func TestSilenceEventPreservesLegacyMatchers(t *testing.T) {
 	require.Equal(t, "api.*", got[0].Pattern)
 }
 
-func TestSilenceMatcherUnknownTypeHasNoRenderedValue(t *testing.T) {
-	matcher := silenceMatcherToEvents(&silencepb.Matcher{Type: silencepb.Matcher_Type(99), Name: "service", Pattern: "api"})
-	require.Equal(t, events.Matcher_TYPE_UNSPECIFIED, matcher.Type)
-	require.Empty(t, matcher.Rendered)
+func TestSilenceMatcherToEvents(t *testing.T) {
+	cases := []struct {
+		in   *silencepb.Matcher
+		want *events.Matcher
+	}{
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_EQUAL, Name: "service", Pattern: "api"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_EQUAL, Name: "service", Pattern: "api", Rendered: `service="api"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_NOT_EQUAL, Name: "service", Pattern: `api"1`},
+			want: &events.Matcher{Type: events.Matcher_TYPE_NOT_EQUAL, Name: "service", Pattern: `api"1`, Rendered: `service!="api\"1"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_REGEXP, Name: "service", Pattern: "api.*"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_REGEXP, Name: "service", Pattern: "api.*", Rendered: `service=~"api.*"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_NOT_REGEXP, Name: "a b", Pattern: "api.*"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_NOT_REGEXP, Name: "a b", Pattern: "api.*", Rendered: `"a b"!~"api.*"`},
+		},
+		{
+			in:   &silencepb.Matcher{Type: silencepb.Matcher_Type(99), Name: "service", Pattern: "api"},
+			want: &events.Matcher{Type: events.Matcher_TYPE_UNSPECIFIED, Name: "service", Pattern: "api"},
+		},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, silenceMatcherToEvents(tc.in))
+	}
+}
+
+func BenchmarkSilenceMatcherToEvents(b *testing.B) {
+	b.Run("equal", func(b *testing.B) {
+		m := &silencepb.Matcher{Type: silencepb.Matcher_EQUAL, Name: "service", Pattern: "api"}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = silenceMatcherToEvents(m)
+		}
+	})
+	b.Run("regexp", func(b *testing.B) {
+		m := &silencepb.Matcher{Type: silencepb.Matcher_REGEXP, Name: "service", Pattern: "api-(staging|prod)-[0-9]+"}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = silenceMatcherToEvents(m)
+		}
+	})
 }
 
 func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
-	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", labels.Matchers{nil}, ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
+	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
 	data, err := event.MarshalJSON()
 	require.NoError(t, err)
 
@@ -155,7 +197,7 @@ func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
 }
 
 func TestEventConstructors(t *testing.T) {
-	group := NewAlertGroup("", nil, "", "", nil, "")
+	group := NewAlertGroup("", nil, "", "", nil, "", "")
 	grouped := NewGroupedAlertReference(1)
 	rule := NewInhibitRule("", nil, nil, nil)
 	constructed := []EventData{
@@ -174,4 +216,10 @@ func TestEventConstructors(t *testing.T) {
 	for _, event := range constructed {
 		require.NotNil(t, event.message.EventType)
 	}
+}
+
+func TestNewAlertGroupAggregation(t *testing.T) {
+	group := NewAlertGroup("key", nil, "id", "receiver", nil, "uuid", "aggregation-1")
+	require.Equal(t, "aggregation-1", group.message.GetAggregation())
+	require.Equal(t, "uuid", group.message.GetGroupUuid())
 }

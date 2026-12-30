@@ -10,5 +10,4 @@ if [[ "$(pwd -P)" != "$repo_root" ]]; then
 fi
 
 echo "generating files"
-go tool -modfile=internal/tools/go.mod buf dep update
 go tool -modfile=internal/tools/go.mod buf generate

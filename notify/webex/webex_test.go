@@ -294,3 +294,44 @@ func TestWebexTruncatesMultiByteMessage(t *testing.T) {
 	require.LessOrEqual(t, len(w.Markdown), maxMessageSize)
 	require.True(t, strings.HasPrefix(description, strings.TrimSuffix(w.Markdown, "…")))
 }
+
+func TestWebexInvalidUTF8StaysWithinLimit(t *testing.T) {
+	t.Parallel()
+
+	for name, message := range map[string]string{
+		"exactly at the limit": "\xff" + strings.Repeat("a", maxMessageSize-1),
+		"over the limit":       "\xff" + strings.Repeat("a", maxMessageSize),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			received := make(chan webhook, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				var w webhook
+				if err := json.NewDecoder(r.Body).Decode(&w); err != nil {
+					http.Error(rw, err.Error(), http.StatusBadRequest)
+					return
+				}
+				received <- w
+			}))
+			defer srv.Close()
+			u, err := url.Parse(srv.URL)
+			require.NoError(t, err)
+
+			notifier, err := New(
+				&WebexConfig{
+					HTTPConfig: &commoncfg.HTTPClientConfig{},
+					APIURL:     &amcommoncfg.URL{URL: u},
+					Message:    message,
+				},
+				test.CreateTmpl(t),
+				promslog.NewNopLogger(),
+			)
+			require.NoError(t, err)
+
+			ctx := notify.WithGroupKey(context.Background(), "1")
+			require.NoError(t, notifier.Notify(ctx).Err())
+			require.LessOrEqual(t, len((<-received).Markdown), maxMessageSize)
+		})
+	}
+}

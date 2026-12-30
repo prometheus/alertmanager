@@ -14,6 +14,7 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"testing"
@@ -1123,6 +1124,138 @@ routes:
 	for _, idx := range indices {
 		require.GreaterOrEqual(t, idx, 0, "Index should be >= 0")
 		require.Less(t, idx, totalNodes, "Index should be < total nodes")
+	}
+}
+
+func TestAggregations(t *testing.T) {
+	in := `
+receiver: 'default'
+group_by: ['alertname']
+routes:
+- matchers: [team=a]
+  receiver: 'team-a'
+  continue: true
+- matchers: [team=a]
+  receiver: 'team-a'
+- matchers: [team=b]
+  receiver: 'team-b'
+  routes:
+  - matchers: [env=prod]
+  - matchers: [env=prod]
+    group_wait: 1m
+  - matchers: [env=prod]
+    group_by: [alertname, env]
+- matchers: [team=c]
+  receiver: 'team-b'
+`
+	var ctree config.Route
+	require.NoError(t, yaml.UnmarshalStrict([]byte(in), &ctree))
+	tree := NewRoute(&ctree, nil)
+
+	// root, team=a (shared by two routes), team=b, team=b/env=prod (two routes
+	// with different timings), team=b/env=prod with another group_by, team=c.
+	aggs := tree.Aggregations()
+	require.Len(t, aggs, 6)
+	ids := map[string]struct{}{}
+	for _, agg := range aggs {
+		require.NotEmpty(t, agg.Routes)
+		for _, r := range agg.Routes {
+			require.Same(t, agg, r.Aggregation)
+			require.Equal(t, agg.Key, r.Key())
+			require.Equal(t, agg.Receiver, r.RouteOpts.Receiver)
+		}
+		ids[agg.ID] = struct{}{}
+	}
+	require.Len(t, ids, len(aggs), "aggregation IDs must be unique")
+
+	// Identical siblings share one aggregation.
+	require.Same(t, tree.Routes[0].Aggregation, tree.Routes[1].Aggregation)
+	require.Equal(t, []*Route{tree.Routes[0], tree.Routes[1]}, tree.Routes[0].Aggregation.Routes)
+
+	// Siblings with the same key, receiver and group_by but different timings
+	// share the aggregation.
+	b := tree.Routes[2]
+	require.Equal(t, b.Routes[0].Key(), b.Routes[1].Key())
+	require.Same(t, b.Routes[0].Aggregation, b.Routes[1].Aggregation)
+
+	// A different group_by makes a different aggregation.
+	require.NotSame(t, b.Routes[0].Aggregation, b.Routes[2].Aggregation)
+
+	// Routes with the same options on different paths do not share.
+	require.NotSame(t, b.Aggregation, tree.Routes[3].Aggregation)
+
+	// IDs only depend on the configuration.
+	again := NewRoute(&ctree, nil)
+	for i, agg := range again.Aggregations() {
+		require.Equal(t, aggs[i].ID, agg.ID)
+	}
+
+	// Only the root knows the aggregations.
+	require.Nil(t, b.Aggregations())
+
+	// A subtree constructed with a parent still binds its routes.
+	sub := NewRoute(&config.Route{Receiver: "team-b"}, tree)
+	require.NotNil(t, sub.Aggregation)
+	require.Nil(t, sub.Aggregations())
+
+	// Route and Aggregation marshal to JSON without cycling through Routes.
+	_, err := json.Marshal(tree)
+	require.NoError(t, err)
+}
+
+func TestAggregationID(t *testing.T) {
+	base := func() RouteOpts {
+		return RouteOpts{
+			Receiver:            "r",
+			GroupBy:             map[model.LabelName]struct{}{"a": {}, "b": {}},
+			GroupWait:           time.Second,
+			GroupInterval:       time.Minute,
+			RepeatInterval:      time.Hour,
+			MuteTimeIntervals:   []string{"m1", "m2"},
+			ActiveTimeIntervals: []string{"a1"},
+			Labels:              model.LabelSet{"x": "1", "y": "2"},
+		}
+	}
+	id := func(o RouteOpts) string { return aggregationKey{"{}", o.Receiver, o.groupByKey()}.id() }
+	ref := id(base())
+	// The ID is exposed in the API, webhooks and events; do not change the hash.
+	require.Equal(t, "9e31fa06d017b797", ref)
+
+	// group_by is ignored under group_by_all.
+	all, allNoGroupBy := base(), base()
+	all.GroupByAll = true
+	allNoGroupBy.GroupByAll = true
+	allNoGroupBy.GroupBy = nil
+	require.Equal(t, id(all), id(allNoGroupBy))
+	require.NotEqual(t, ref, id(all))
+
+	// The receiver, group_by and the key change the ID.
+	grouping := map[string]func(o *RouteOpts){
+		"receiver": func(o *RouteOpts) { o.Receiver = "other" },
+		"group_by": func(o *RouteOpts) { delete(o.GroupBy, "b") },
+	}
+	for name, change := range grouping {
+		o := base()
+		change(&o)
+		require.NotEqual(t, ref, id(o), name)
+	}
+	o := base()
+	require.NotEqual(t, ref, aggregationKey{`{}/{a="1"}`, o.Receiver, o.groupByKey()}.id())
+
+	// The other options do not.
+	others := map[string]func(o *RouteOpts){
+		"group_wait":            func(o *RouteOpts) { o.GroupWait = 2 * time.Second },
+		"group_interval":        func(o *RouteOpts) { o.GroupInterval = 2 * time.Minute },
+		"repeat_interval":       func(o *RouteOpts) { o.RepeatInterval = 2 * time.Hour },
+		"mute_time_intervals":   func(o *RouteOpts) { o.MuteTimeIntervals = []string{"m1"} },
+		"active_time_intervals": func(o *RouteOpts) { o.ActiveTimeIntervals = nil },
+		"label name":            func(o *RouteOpts) { o.Labels = model.LabelSet{"x": "1", "z": "2"} },
+		"label value":           func(o *RouteOpts) { o.Labels["x"] = "2" },
+	}
+	for name, change := range others {
+		o := base()
+		change(&o)
+		require.Equal(t, ref, id(o), name)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/prometheus/common/model"
 
 	"github.com/prometheus/alertmanager/config"
@@ -60,15 +61,24 @@ type Route struct {
 	// Idx contains the index of this route in the config
 	Idx int
 
+	// Aggregation is the aggregation this route feeds. It is set by NewRoute.
+	Aggregation *Aggregation
+
 	// slot holds the groups of this route in the dispatcher the route is
-	// bound to, shared with the routes with the same key and equal options.
+	// bound to, shared with the routes of its aggregation with equal options.
 	slot *slot
+
+	// aggregations lists those of the whole tree. Only the root route has
+	// them.
+	aggregations []*Aggregation
 }
 
 // NewRoute returns a new route.
 func NewRoute(cr *config.Route, parent *Route) *Route {
 	counter := 0
-	return newRoute(cr, parent, &counter)
+	route := newRoute(cr, parent, &counter)
+	assignAggregations(route)
+	return route
 }
 
 func newRoute(cr *config.Route, parent *Route, counter *int) *Route {
@@ -221,6 +231,64 @@ func (r *Route) Walk(visit func(*Route)) {
 	}
 }
 
+// An Aggregation is the set of routes with the same key, receiver and
+// group_by, whose alerts are grouped and notified together. Together with the
+// group labels, its ID identifies an aggregation group and does not change with
+// the other routing options.
+type Aggregation struct {
+	ID       string   // hash of Key, Receiver and group_by
+	Key      string   // route key shared by Routes, prefix of their group keys
+	Receiver string   // receiver shared by Routes
+	Routes   []*Route `json:"-"` // routes feeding the aggregation, in Walk order
+}
+
+// Aggregations returns the aggregations of the routing tree, in Walk order of
+// their first route. Only the root route of a tree built by NewRoute has them.
+func (r *Route) Aggregations() []*Aggregation {
+	return r.aggregations
+}
+
+// An aggregationKey is what defines an aggregation and what its ID is hashed
+// from: the route key, receiver and group_by.
+type aggregationKey struct {
+	key, receiver, groupBy string
+}
+
+func newAggregationKey(r *Route) aggregationKey {
+	return aggregationKey{key: r.Key(), receiver: r.RouteOpts.Receiver, groupBy: r.RouteOpts.groupByKey()}
+}
+
+// id hashes the fields, each terminated by 0xff (invalid UTF-8).
+func (k aggregationKey) id() string {
+	var h xxhash.Digest
+	h.Reset()
+	for _, s := range []string{k.key, k.receiver, k.groupBy} {
+		_, _ = h.WriteString(s)
+		_, _ = h.WriteString("\xff")
+	}
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+// assignAggregations binds every route of the tree rooted at root to its
+// aggregation, creating them as needed.
+func assignAggregations(root *Route) {
+	byKey := map[aggregationKey]*Aggregation{}
+	root.aggregations = nil
+	root.Walk(func(r *Route) {
+		k := newAggregationKey(r)
+		agg, ok := byKey[k]
+		if !ok {
+			agg = &Aggregation{ID: k.id(), Key: k.key, Receiver: k.receiver}
+			byKey[k] = agg
+			if root.parent == nil {
+				root.aggregations = append(root.aggregations, agg)
+			}
+		}
+		agg.Routes = append(agg.Routes, r)
+		r.Aggregation = agg
+	})
+}
+
 // Warnings returns one warning per set of routes with the same key and
 // receiver whose options differ (#3817): groups with the same labels in such
 // routes share a group key and can suppress each other's notifications in the
@@ -333,6 +401,22 @@ type RouteOpts struct {
 // same way.
 func (ro *RouteOpts) equal(p *RouteOpts) bool {
 	return ro.Receiver == p.Receiver && len(differingOptions(ro, p)) == 0
+}
+
+// groupByKey renders group_by as "..." or the sorted label names separated
+// by 0xff (invalid UTF-8).
+func (ro *RouteOpts) groupByKey() string {
+	if ro.GroupByAll {
+		return "..."
+	}
+	var b strings.Builder
+	for i, ln := range slices.Sorted(maps.Keys(ro.GroupBy)) {
+		if i > 0 {
+			b.WriteByte(0xff)
+		}
+		b.WriteString(string(ln))
+	}
+	return b.String()
 }
 
 // sameNames reports whether a and b hold the same names, in any order.

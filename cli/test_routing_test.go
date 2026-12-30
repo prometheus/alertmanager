@@ -62,3 +62,27 @@ func TestRoutingTest(t *testing.T) {
 		fmt.Println("  OK")
 	}
 }
+
+func TestRouteTreeSlugShowsAggregation(t *testing.T) {
+	cfg, err := config.Load(`
+receivers:
+- name: default
+- name: team
+route:
+  receiver: default
+  routes:
+  - matchers: [service=api]
+    receiver: team
+    group_by: [alertname]
+`)
+	if err != nil {
+		t.Fatalf("failed to load test configuration: %v", err)
+	}
+	root := dispatch.NewRoute(cfg.Route, nil)
+	if got, want := getRouteTreeSlug(root, true, true), "default-route  receiver: default  aggregation: "+root.Aggregation.ID; got != want {
+		t.Fatalf("unexpected slug for the root route: got %q, want %q", got, want)
+	}
+	if got, want := getRouteTreeSlug(root.Routes[0], true, true), `{service="api"}  receiver: team  aggregation: `+root.Routes[0].Aggregation.ID; got != want {
+		t.Fatalf("unexpected slug for the child route: got %q, want %q", got, want)
+	}
+}

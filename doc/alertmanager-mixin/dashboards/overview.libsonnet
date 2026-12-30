@@ -12,7 +12,7 @@ local row = panel.row;
 
     local datasource =
       variable.datasource.new('datasource', 'prometheus')
-      + variable.datasource.generalOptions.withLabel('Data Source')
+      + variable.datasource.generalOptions.withLabel('Data source')
       + variable.datasource.generalOptions.withCurrent('Prometheus')
       + variable.datasource.generalOptions.showOnDashboard.withLabelAndValue(),
 
@@ -46,7 +46,13 @@ local row = panel.row;
       + panel.timeSeries.fieldConfig.defaults.custom.withShowPoints('never')
       + panel.timeSeries.options.legend.withShowLegend(false)
       + panel.timeSeries.options.tooltip.withMode('multi')
-      + panel.timeSeries.queryOptions.withDatasource('prometheus', '$datasource'),
+      + panel.timeSeries.queryOptions.withDatasource('prometheus', '$datasource')
+      + panel.timeSeries.queryOptions.withInterval('$interval'),
+
+    local intervalVariable =
+      variable.interval.new('interval', $._config.intervalOptions)
+      + variable.interval.withAutoOption($._config.intervalAutoCount, $._config.minimumTimeInterval)
+      + variable.interval.generalOptions.withLabel('interval'),
 
     'alertmanager-overview.json':
       local alerts =
@@ -55,13 +61,12 @@ local row = panel.row;
         + panel.timeSeries.standardOptions.withUnit('none')
         + panelTimeSeriesStdOptions
         + panel.timeSeries.queryOptions.withTargets([
-            prometheus.new(
-              '$datasource',
-              'sum(alertmanager_alerts{%(amQuerySelector)s}) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-          ]);
+          prometheus.new(
+            '$datasource',
+            'sum(alertmanager_alerts{%(amQuerySelector)s}) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+        ]);
 
       local alertsRate =
         panel.timeSeries.new('Alerts receive rate')
@@ -69,19 +74,17 @@ local row = panel.row;
         + panel.timeSeries.standardOptions.withUnit('ops')
         + panelTimeSeriesStdOptions
         + panel.timeSeries.queryOptions.withTargets([
-            prometheus.new(
-              '$datasource',
-              'sum(rate(alertmanager_alerts_received_total{%(amQuerySelector)s}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Received' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-            prometheus.new(
-              '$datasource',
-              'sum(rate(alertmanager_alerts_invalid_total{%(amQuerySelector)s}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Invalid' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-          ]);
+          prometheus.new(
+            '$datasource',
+            'sum(rate(alertmanager_alerts_received_total{%(amQuerySelector)s}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Received' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+          prometheus.new(
+            '$datasource',
+            'sum(rate(alertmanager_alerts_invalid_total{%(amQuerySelector)s}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Invalid' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+        ]);
 
       local notifications =
         panel.timeSeries.new('$integration: Notifications Send Rate')
@@ -90,19 +93,17 @@ local row = panel.row;
         + panelTimeSeriesStdOptions
         + panel.timeSeries.panelOptions.withRepeat('integration')
         + panel.timeSeries.queryOptions.withTargets([
-            prometheus.new(
-              '$datasource',
-              'sum(rate(alertmanager_notifications_total{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (integration,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Total' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-            prometheus.new(
-              '$datasource',
-              'sum(rate(alertmanager_notifications_failed_total{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (integration,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Failed' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-          ]);
+          prometheus.new(
+            '$datasource',
+            'sum(rate(alertmanager_notifications_total{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (integration,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Total' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+          prometheus.new(
+            '$datasource',
+            'sum(rate(alertmanager_notifications_failed_total{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (integration,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)' % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Failed' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+        ]);
 
       local notificationDuration =
         panel.timeSeries.new('$integration: Notification Duration')
@@ -111,37 +112,34 @@ local row = panel.row;
         + panelTimeSeriesStdOptions
         + panel.timeSeries.panelOptions.withRepeat('integration')
         + panel.timeSeries.queryOptions.withTargets([
-            prometheus.new(
-              '$datasource',
-              |||
-                histogram_quantile(0.99,
-                  sum(rate(alertmanager_notification_latency_seconds_bucket{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (le,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
-                )
-              ||| % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s 99th Percentile' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-            prometheus.new(
-              '$datasource',
+          prometheus.new(
+            '$datasource',
+            |||
+              histogram_quantile(0.99,
+                sum(rate(alertmanager_notification_latency_seconds_bucket{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (le,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
+              )
+            ||| % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s 99th Percentile' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+          prometheus.new(
+            '$datasource',
             |||
               histogram_quantile(0.50,
                 sum(rate(alertmanager_notification_latency_seconds_bucket{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (le,%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
               )
             ||| % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Median' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-            prometheus.new(
-              '$datasource',
-              |||
-                sum(rate(alertmanager_notification_latency_seconds_sum{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
-                /
-                sum(rate(alertmanager_notification_latency_seconds_count{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
-              ||| % $._config { amQuerySelector: amQuerySelector },
-            )
-            + prometheus.withIntervalFactor(2)
-            + prometheus.withLegendFormat('%(amNameDashboardLegend)s Average' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
-          ]);
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Median' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+          prometheus.new(
+            '$datasource',
+            |||
+              sum(rate(alertmanager_notification_latency_seconds_sum{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
+              /
+              sum(rate(alertmanager_notification_latency_seconds_count{%(amQuerySelector)s, integration="$integration"}[$__rate_interval])) by (%(alertmanagerClusterLabels)s,%(alertmanagerNameLabels)s)
+            ||| % $._config { amQuerySelector: amQuerySelector },
+          )
+          + prometheus.withLegendFormat('%(amNameDashboardLegend)s Average' % $._config { amNameDashboardLegend: amNameDashboardLegend }),
+        ]);
 
       dashboard.new('%sOverview' % $._config.dashboardNamePrefix)
       + dashboard.time.withFrom('now-1h')
@@ -153,21 +151,21 @@ local row = panel.row;
       + dashboard.withVariables(
         [datasource]
         + alertmanagerClusterSelectorVariables
-        + [integrationVariable]
-        )
+        + [integrationVariable, intervalVariable]
+      )
       + dashboard.withPanels(
-          grafana.util.grid.makeGrid([
-            row.new('Alerts')
-            + row.withPanels([
-              alerts,
-              alertsRate
-              ]),
-            row.new('Notifications')
-            + row.withPanels([
-              notifications,
-              notificationDuration
-              ])
-          ], panelWidth=12,  panelHeight=7)
-        )
+        grafana.util.grid.makeGrid([
+          row.new('Alerts')
+          + row.withPanels([
+            alerts,
+            alertsRate,
+          ]),
+          row.new('Notifications')
+          + row.withPanels([
+            notifications,
+            notificationDuration,
+          ]),
+        ], panelWidth=12, panelHeight=7)
+      ),
   },
 }

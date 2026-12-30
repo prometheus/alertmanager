@@ -36,6 +36,7 @@ import (
 	"github.com/prometheus/alertmanager/config"
 	"github.com/prometheus/alertmanager/eventrecorder"
 	"github.com/prometheus/alertmanager/featurecontrol"
+	"github.com/prometheus/alertmanager/labelset"
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/provider/mem"
 	"github.com/prometheus/alertmanager/template"
@@ -43,6 +44,15 @@ import (
 )
 
 const testMaintenanceInterval = 30 * time.Second
+
+// newTestSlot returns the slot of a route built by hand, binding the tree to
+// its aggregations first as NewRoute and NewDispatcher do.
+func newTestSlot(r *Route) *slot {
+	if r.Aggregation == nil {
+		assignAggregations(r)
+	}
+	return newSlot(r)
+}
 
 func TestAggrGroup(t *testing.T) {
 	lset := model.LabelSet{
@@ -124,7 +134,8 @@ func TestAggrGroup(t *testing.T) {
 
 	removeEndsAt := func(as alert.AlertSlice) alert.AlertSlice {
 		for i, a := range as {
-			ac := *a
+			_ = a.NotificationHash()
+			ac := a.Clone()
 			ac.EndsAt = time.Time{}
 			as[i] = &ac
 		}
@@ -157,7 +168,7 @@ func TestAggrGroup(t *testing.T) {
 
 	// Test regular situation where we wait for group_wait to send out alerts.
 	createdAt := time.Now()
-	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
+	ag := newAggrGroup(context.Background(), labelset.FromModel(lset), newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
 	go ag.run(ntfy)
 
 	ctx := context.Background()
@@ -176,7 +187,7 @@ func TestAggrGroup(t *testing.T) {
 	// Finally, set all alerts to be resolved. After successful notify the aggregation group
 	// should empty itself.
 	createdAt = time.Now()
-	ag = newAggrGroup(context.Background(), lset, newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
+	ag = newAggrGroup(context.Background(), labelset.FromModel(lset), newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
 	go ag.run(ntfy)
 
 	ag.insert(ctx, a1)
@@ -236,11 +247,13 @@ func TestGroupLabels(t *testing.T) {
 		"b": "v2",
 	}
 
-	ls := getGroupLabels(a, &route.RouteOpts)
+	s := newTestSlot(route)
+	ls := getGroupLabels(a, s, s.groupFingerprint(a))
 
-	if !reflect.DeepEqual(ls, expLs) {
+	if !reflect.DeepEqual(ls.LabelSet, expLs) {
 		t.Fatalf("expected labels are %v, but got %v", expLs, ls)
 	}
+	require.Equal(t, expLs.Fingerprint(), ls.Fingerprint())
 }
 
 func TestGroupByAllLabels(t *testing.T) {
@@ -265,11 +278,13 @@ func TestGroupByAllLabels(t *testing.T) {
 		"c": "v3",
 	}
 
-	ls := getGroupLabels(a, &route.RouteOpts)
+	s := newTestSlot(route)
+	ls := getGroupLabels(a, s, s.groupFingerprint(a))
 
-	if !reflect.DeepEqual(ls, expLs) {
+	if !reflect.DeepEqual(ls.LabelSet, expLs) {
 		t.Fatalf("expected labels are %v, but got %v", expLs, ls)
 	}
+	require.Equal(t, expLs.Fingerprint(), ls.Fingerprint())
 }
 
 func TestGroups(t *testing.T) {
@@ -333,7 +348,7 @@ time_intervals:
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, timeinterval.NewIntervener(timeIntervals), timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// The synctest clock starts on Saturday 2000-01-01 00:00 UTC. Time
@@ -357,7 +372,7 @@ time_intervals:
 	}
 	mutedBy := func(t *testing.T) map[string]kinds {
 		t.Helper()
-		alertGroups, _, err := dispatcher.Groups(context.Background(),
+		alertGroups, _, err := dispatcher.Groups(
 			func(*Route) bool { return true },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)
@@ -475,6 +490,9 @@ route:
 
 	logger := promslog.NewNopLogger()
 	route := NewRoute(conf.Route, nil)
+	// The aggregation of a group is the one of the route that created it.
+	aggregationIDs := map[string]string{}
+	route.Walk(func(r *Route) { aggregationIDs[r.ID()] = r.Aggregation.ID })
 	reg := prometheus.NewRegistry()
 	alerts, err := mem.NewAlerts(context.Background(), time.Hour, 0, nil, logger, eventrecorder.NopRecorder(), reg, nil)
 	if err != nil {
@@ -485,7 +503,7 @@ route:
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// Create alerts. the dispatcher will automatically create the groups.
@@ -510,7 +528,7 @@ route:
 	synctest.Wait()
 	require.Len(t, recorder.Alerts(), 7)
 
-	alertGroups, receivers, _ := dispatcher.Groups(context.Background(),
+	alertGroups, receivers, _ := dispatcher.Groups(
 		func(*Route) bool {
 			return true
 		}, func(*alert.Alert, time.Time) (alert.AlertStatus, bool) {
@@ -534,8 +552,9 @@ route:
 			Labels: model.LabelSet{
 				"alertname": "OtherAlert",
 			},
-			Receiver: "prod",
-			GroupKey: "{}:{alertname=\"OtherAlert\"}",
+			Receiver:      "prod",
+			GroupKey:      "{}:{alertname=\"OtherAlert\"}",
+			AggregationID: aggregationIDs["{}"],
 		},
 		&AlertGroup{
 			Alerts: []*alert.Alert{inputAlerts[1]},
@@ -543,8 +562,9 @@ route:
 				"alertname": "TestingAlert",
 				"service":   "api",
 			},
-			Receiver: "testing",
-			GroupKey: "{}/{env=\"testing\"}:{alertname=\"TestingAlert\", service=\"api\"}",
+			Receiver:      "testing",
+			GroupKey:      "{}/{env=\"testing\"}:{alertname=\"TestingAlert\", service=\"api\"}",
+			AggregationID: aggregationIDs["{}/{env=\"testing\"}/0"],
 		},
 		&AlertGroup{
 			Alerts: []*alert.Alert{inputAlerts[2], inputAlerts[3]},
@@ -553,8 +573,9 @@ route:
 				"service":   "api",
 				"cluster":   "aa",
 			},
-			Receiver: "prod",
-			GroupKey: "{}/{env=\"prod\"}:{alertname=\"HighErrorRate\", cluster=\"aa\", service=\"api\"}",
+			Receiver:      "prod",
+			GroupKey:      "{}/{env=\"prod\"}:{alertname=\"HighErrorRate\", cluster=\"aa\", service=\"api\"}",
+			AggregationID: aggregationIDs["{}/{env=\"prod\"}/1"],
 		},
 		&AlertGroup{
 			Alerts: []*alert.Alert{inputAlerts[4]},
@@ -563,8 +584,9 @@ route:
 				"service":   "api",
 				"cluster":   "bb",
 			},
-			Receiver: "prod",
-			GroupKey: "{}/{env=\"prod\"}:{alertname=\"HighErrorRate\", cluster=\"bb\", service=\"api\"}",
+			Receiver:      "prod",
+			GroupKey:      "{}/{env=\"prod\"}:{alertname=\"HighErrorRate\", cluster=\"bb\", service=\"api\"}",
+			AggregationID: aggregationIDs["{}/{env=\"prod\"}/1"],
 		},
 		&AlertGroup{
 			Alerts: []*alert.Alert{inputAlerts[5]},
@@ -573,8 +595,9 @@ route:
 				"service":   "db",
 				"cluster":   "bb",
 			},
-			Receiver: "kafka",
-			GroupKey: "{}/{kafka=\"yes\"}:{alertname=\"HighLatency\", cluster=\"bb\", service=\"db\"}",
+			Receiver:      "kafka",
+			GroupKey:      "{}/{kafka=\"yes\"}:{alertname=\"HighLatency\", cluster=\"bb\", service=\"db\"}",
+			AggregationID: aggregationIDs["{}/{kafka=\"yes\"}/2"],
 		},
 		&AlertGroup{
 			Alerts: []*alert.Alert{inputAlerts[5]},
@@ -583,8 +606,9 @@ route:
 				"service":   "db",
 				"cluster":   "bb",
 			},
-			Receiver: "prod",
-			GroupKey: "{}/{env=\"prod\"}:{alertname=\"HighLatency\", cluster=\"bb\", service=\"db\"}",
+			Receiver:      "prod",
+			GroupKey:      "{}/{env=\"prod\"}:{alertname=\"HighLatency\", cluster=\"bb\", service=\"db\"}",
+			AggregationID: aggregationIDs["{}/{env=\"prod\"}/1"],
 		},
 	}, alertGroups)
 	require.Equal(t, map[model.Fingerprint][]string{
@@ -628,9 +652,11 @@ route:
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
+	require.Len(t, route.Aggregations(), 2)
+	require.Same(t, route.Routes[0].Aggregation, route.Routes[1].Aggregation)
 	require.Len(t, dispatcher.slots, 2)
 	require.Same(t, route.Routes[0].slot, route.Routes[1].slot)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	a := newAlert(model.LabelSet{"alertname": "HighErrorRate", "service": "api"})
@@ -642,18 +668,19 @@ route:
 	el, ok := route.Routes[0].slot.groups.Load(model.LabelSet{"alertname": "HighErrorRate"}.Fingerprint())
 	require.True(t, ok)
 	require.Equal(t, uint64(1), el.(*aggrGroup).routeLabelsGen.Load(), "the alert must be inserted once, not once per route")
-	groups, receivers, err := dispatcher.Groups(context.Background(),
+	groups, receivers, err := dispatcher.Groups(
 		func(*Route) bool { return true },
 		func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 	)
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
 	require.Equal(t, "team", groups[0].Receiver)
+	require.Equal(t, route.Routes[0].Aggregation.ID, groups[0].AggregationID)
 	require.Equal(t, []string{"team"}, receivers[a.Fingerprint()])
 
 	// Filtering by either route finds the shared group.
 	for _, r := range route.Routes {
-		groups, _, err := dispatcher.Groups(context.Background(),
+		groups, _, err := dispatcher.Groups(
 			func(m *Route) bool { return m == r },
 			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 		)
@@ -725,14 +752,14 @@ route:
 	require.Len(t, d.slots, 6)
 	require.Equal(t, []*Route{route.Routes[0], route.Routes[1], route.Routes[5]}, same.routes)
 	require.Equal(t, "team", same.opts.Receiver)
-	require.Equal(t, route.Routes[0].Key(), same.key)
+	require.Same(t, route.Routes[0].Aggregation, same.aggregation)
 }
 
-// TestMatchRoutes checks that the dispatcher groups an alert once per matched
+// TestMatchSlots checks that the dispatcher groups an alert once per matched
 // slot, and that a route is still matched when another route of its slot is
 // shadowed by a sibling: the deduplication must happen on the matches, not by
 // picking one route per slot up front.
-func TestMatchRoutes(t *testing.T) {
+func TestMatchSlots(t *testing.T) {
 	confData := `receivers:
 - name: 'default'
 - name: 'team'
@@ -763,15 +790,20 @@ route:
 	require.Same(t, team.slot, twin.slot)
 	require.NotSame(t, shadow.slot, team.slot)
 
+	slotsFor := func(lset model.LabelSet) []*slot {
+		var slots []*slot
+		d.matchSlots(lset, func(s *slot) { slots = append(slots, s) })
+		return slots
+	}
 	// The first team route is shadowed by its sibling, the second one is not:
 	// the alert is grouped in both slots, once each.
-	require.Equal(t, []*Route{shadow, twin}, d.matchRoutes(model.LabelSet{"env": "prod", "service": "api"}))
+	require.Equal(t, []*slot{shadow.slot, twin.slot}, slotsFor(model.LabelSet{"env": "prod", "service": "api"}))
 	// Nothing below the parents matches, so they are matched themselves. They
 	// have the same key and inherit the same options, so they share a slot and
-	// the alert is grouped once, through the first of them.
+	// the alert is grouped once.
 	require.Same(t, route.Routes[0].slot, route.Routes[1].slot)
-	require.Equal(t, []*Route{route.Routes[0]}, d.matchRoutes(model.LabelSet{"env": "prod"}))
-	require.Equal(t, []*Route{route}, d.matchRoutes(model.LabelSet{"service": "api"}))
+	require.Equal(t, []*slot{route.Routes[0].slot}, slotsFor(model.LabelSet{"env": "prod"}))
+	require.Equal(t, []*slot{route.slot}, slotsFor(model.LabelSet{"service": "api"}))
 }
 
 func TestGroupsWithLimits(t *testing.T) {
@@ -822,7 +854,7 @@ route:
 	lim := limits{groups: 6}
 	m := NewDispatcherMetrics(true, reg, nil)
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, lim, logger, eventrecorder.NopRecorder(), m, nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// Create alerts. the dispatcher will automatically create the groups.
@@ -853,7 +885,7 @@ route:
 	routeFilter := func(*Route) bool { return true }
 	alertFilter := func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true }
 
-	alertGroups, _, _ := dispatcher.Groups(context.Background(), routeFilter, alertFilter)
+	alertGroups, _, _ := dispatcher.Groups(routeFilter, alertFilter)
 	require.Len(t, alertGroups, 6)
 
 	require.Equal(t, 0.0, testutil.ToFloat64(m.aggrGroupLimitReached))
@@ -870,7 +902,7 @@ route:
 	require.Equal(t, 1.0, testutil.ToFloat64(m.aggrGroupLimitReached))
 
 	// Verify there are still only 6 groups.
-	alertGroups, _, _ = dispatcher.Groups(context.Background(), routeFilter, alertFilter)
+	alertGroups, _, _ = dispatcher.Groups(routeFilter, alertFilter)
 	require.Len(t, alertGroups, 6)
 }
 
@@ -934,7 +966,7 @@ route:
 		timeout := func(d time.Duration) time.Duration { return 0 }
 		recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-		go dispatcher.Run(time.Now())
+		dispatcher.Start(time.Now())
 		defer dispatcher.Stop()
 
 		// Two groups of two alerts; "Rejected" is dropped by the filter.
@@ -960,7 +992,7 @@ route:
 			}
 			return alert.AlertStatus{State: alert.AlertStateSuppressed, SilencedBy: []string{fmt.Sprintf("sil-%d", calls)}}, true
 		}
-		groups, _, err := dispatcher.Groups(context.Background(), func(*Route) bool { return true }, filter)
+		groups, _, err := dispatcher.Groups(func(*Route) bool { return true }, filter)
 		require.NoError(t, err)
 
 		require.Equal(t, 5, calls, "filter must run once per alert per group")
@@ -1012,7 +1044,7 @@ func TestDispatcherRace(t *testing.T) {
 	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
 	route := &Route{}
 	dispatcher := NewDispatcher(alerts, route, nil, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	dispatcher.Stop()
 }
 
@@ -1044,7 +1076,7 @@ func testDispatcherRaceOnFirstAlertNotDeliveredWhenGroupWaitIsZero(t *testing.T)
 	timeout := func(d time.Duration) time.Duration { return d }
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(time.Now())
+	dispatcher.Start(time.Now())
 	defer dispatcher.Stop()
 
 	// Push all alerts.
@@ -1093,7 +1125,7 @@ func TestDispatcher_DoMaintenance(t *testing.T) {
 
 	// Insert an aggregation group with one resolved alert.
 	labels := model.LabelSet{"alertname": "1"}
-	aggrGroup1 := newAggrGroup(ctx, labels, route.slot, timeout, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
+	aggrGroup1 := newAggrGroup(ctx, labelset.FromModel(labels), route.slot, timeout, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
 	route.slot.groups.Store(aggrGroup1.fingerprint(), aggrGroup1)
 
 	// Add a resolved alert
@@ -1165,14 +1197,14 @@ func TestGroupAlert_RecoversWhenCASFails(t *testing.T) {
 	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
 	metrics := NewDispatcherMetrics(false, reg, featurecontrol.NoopFlags{})
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), metrics, nil)
-	// Don't call Run — put the dispatcher manually in  the DispatcherStateWaitingToStart
+	// Don't call Start — put the dispatcher manually in  the DispatcherStateWaitingToStart
 	// state so groupAlert's final switch falls through the default branch and the
 	// aggregation group's run goroutine is never started.
 	dispatcher.state.Store(DispatcherStateWaitingToStart) // silences the warn that would happen in unknown mode.
 	rounds := 0
 	for rounds < maxRounds && testutil.ToFloat64(metrics.aggrGroupCreationRetries) == 0 {
 		groupLabels := model.LabelSet{"alertname": model.LabelValue(fmt.Sprintf("shared-%d", rounds))}
-		destroyedAg := newAggrGroup(context.Background(), groupLabels, route.slot, timeout, eventrecorder.NopRecorder(), logger, nil)
+		destroyedAg := newAggrGroup(context.Background(), labelset.FromModel(groupLabels), route.slot, timeout, eventrecorder.NopRecorder(), logger, nil)
 		// Mark the store destroyed: empty store + destroyIfEmpty=true.
 		require.NoError(t, destroyedAg.alerts.DeleteIfNotModified(alert.AlertSlice{}, true))
 		require.True(t, destroyedAg.destroyed())
@@ -1192,7 +1224,7 @@ func TestGroupAlert_RecoversWhenCASFails(t *testing.T) {
 				})
 				ready.Done()
 				<-start
-				dispatcher.groupAlert(context.Background(), alrt, route)
+				dispatcher.groupAlert(context.Background(), alrt, route.slot)
 			}()
 		}
 		ready.Wait()
@@ -1254,7 +1286,7 @@ func TestGroupAlert_DisplacedAggrGroupGoroutineExits(t *testing.T) {
 	dispatcher.state.Store(DispatcherStateWaitingToStart)
 
 	groupLabels := model.LabelSet{"alertname": "displaced"}
-	displaced := newAggrGroup(context.Background(), groupLabels, route.slot, timeout, eventrecorder.NopRecorder(), logger, nil)
+	displaced := newAggrGroup(context.Background(), labelset.FromModel(groupLabels), route.slot, timeout, eventrecorder.NopRecorder(), logger, nil)
 	// Mark destroyed so groupAlert can't insert into it and is forced down
 	// the CAS-replace path.
 	require.NoError(t, displaced.alerts.DeleteIfNotModified(alert.AlertSlice{}, true))
@@ -1266,7 +1298,7 @@ func TestGroupAlert_DisplacedAggrGroupGoroutineExits(t *testing.T) {
 	go displaced.run(func(context.Context, ...*alert.Alert) bool { return true })
 
 	// Trigger the CAS replacement.
-	dispatcher.groupAlert(context.Background(), newAlert(groupLabels), route)
+	dispatcher.groupAlert(context.Background(), newAlert(groupLabels), route.slot)
 
 	// The displaced group should have been swapped out for a fresh one.
 	el, ok := route.slot.groups.Load(displaced.fingerprint())
@@ -1298,7 +1330,7 @@ func TestDispatcher_DeleteResolvedAlertsFromMarker(t *testing.T) {
 		logger := promslog.NewNopLogger()
 
 		// Create an aggregation group
-		ag := newAggrGroup(ctx, labels, newSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
+		ag := newAggrGroup(ctx, labelset.FromModel(labels), newTestSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
 
 		// Create test alerts: one active and one resolved
 		now := time.Now()
@@ -1360,7 +1392,7 @@ func TestDispatcher_DeleteResolvedAlertsFromMarker(t *testing.T) {
 		logger := promslog.NewNopLogger()
 
 		// Create an aggregation group
-		ag := newAggrGroup(ctx, labels, newSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
+		ag := newAggrGroup(ctx, labelset.FromModel(labels), newTestSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
 
 		// Create a resolved alert
 		now := time.Now()
@@ -1410,7 +1442,7 @@ func TestDispatcher_DeleteResolvedAlertsFromMarker(t *testing.T) {
 		logger := promslog.NewNopLogger()
 
 		// Create an aggregation group
-		ag := newAggrGroup(ctx, labels, newSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
+		ag := newAggrGroup(ctx, labelset.FromModel(labels), newTestSlot(route), timeout, eventrecorder.NopRecorder(), logger, nil)
 
 		// Create a resolved alert
 		now := time.Now()
@@ -1485,7 +1517,7 @@ func TestDispatchOnStartup(t *testing.T) {
 	startDelay := 2 * time.Second
 	startTime := time.Now().Add(startDelay)
 	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
-	go dispatcher.Run(startTime)
+	dispatcher.Start(startTime)
 	defer dispatcher.Stop()
 
 	// Create 2 similar alerts with start times in the past
@@ -1560,10 +1592,12 @@ func TestGetGroupLabels(t *testing.T) {
 				},
 			},
 		}
-		labels := getGroupLabels(alrt, &route.RouteOpts)
-		require.Len(t, labels, 2)
-		require.Equal(t, model.LabelValue("TestAlert"), labels["alertname"])
-		require.Equal(t, model.LabelValue("prometheus"), labels["job"])
+		s := newTestSlot(route)
+		labels := getGroupLabels(alrt, s, s.groupFingerprint(alrt))
+		require.Len(t, labels.LabelSet, 2)
+		require.Equal(t, model.LabelValue("TestAlert"), labels.LabelSet["alertname"])
+		require.Equal(t, model.LabelValue("prometheus"), labels.LabelSet["job"])
+		require.Equal(t, labels.LabelSet.Fingerprint(), labels.Fingerprint())
 	})
 
 	t.Run("group by all", func(t *testing.T) {
@@ -1572,9 +1606,11 @@ func TestGetGroupLabels(t *testing.T) {
 				GroupByAll: true,
 			},
 		}
-		labels := getGroupLabels(alrt, &route.RouteOpts)
-		require.Len(t, labels, 4)
-		require.Equal(t, alrt.Labels, labels)
+		s := newTestSlot(route)
+		labels := getGroupLabels(alrt, s, s.groupFingerprint(alrt))
+		require.Len(t, labels.LabelSet, 4)
+		require.Equal(t, alrt.Labels, labels.LabelSet)
+		require.Equal(t, alrt.Fingerprint(), labels.Fingerprint())
 	})
 }
 
@@ -1610,11 +1646,14 @@ func BenchmarkGetGroupLabels(b *testing.B) {
 			},
 		}
 
+		s := newTestSlot(route)
+		fp := s.groupFingerprint(alrt)
+
 		b.ResetTimer()
 		b.ReportAllocs()
 
 		for i := 0; i < b.N; i++ {
-			_ = getGroupLabels(alrt, &route.RouteOpts)
+			_ = getGroupLabels(alrt, s, fp)
 		}
 	})
 
@@ -1625,11 +1664,14 @@ func BenchmarkGetGroupLabels(b *testing.B) {
 			},
 		}
 
+		s := newTestSlot(route)
+		fp := s.groupFingerprint(alrt)
+
 		b.ResetTimer()
 		b.ReportAllocs()
 
 		for i := 0; i < b.N; i++ {
-			_ = getGroupLabels(alrt, &route.RouteOpts)
+			_ = getGroupLabels(alrt, s, fp)
 		}
 	})
 }
@@ -1656,7 +1698,7 @@ func TestRouteLabelsAfterAllAlertsResolved(t *testing.T) {
 	require.NoError(t, err)
 	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
 
-	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil,
+	ag := newAggrGroup(context.Background(), labelset.FromModel(lset), newTestSlot(route), nil,
 		eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 	alertsCh := make(chan alert.AlertSlice)
@@ -1737,7 +1779,7 @@ func TestRouteLabelsInNotifyContext(t *testing.T) {
 	require.NoError(t, err)
 	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
 
-	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil,
+	ag := newAggrGroup(context.Background(), labelset.FromModel(lset), newTestSlot(route), nil,
 		eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 	type result struct {
@@ -1792,7 +1834,7 @@ func TestRouteLabelsInsertConcurrentWithRouteLabels(t *testing.T) {
 	require.NoError(t, err)
 	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
 
-	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil,
+	ag := newAggrGroup(context.Background(), labelset.FromModel(lset), newTestSlot(route), nil,
 		eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 	ctx := context.Background()
@@ -1851,8 +1893,8 @@ func TestRouteLabelsPerGroupOverride(t *testing.T) {
 				"description": `team is {{ routeLabels "team" }}`,
 			},
 		}}
-		ag := newAggrGroup(context.Background(), model.LabelSet{"alertname": "x"},
-			newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+		ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "x"}),
+			newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 		ag.insert(context.Background(), alert.New(model.Alert{
 			Labels:   model.LabelSet{"alertname": "x"},
 			StartsAt: time.Now(),
@@ -1889,8 +1931,8 @@ func TestRouteLabelsReinsertDoesNotInvalidate(t *testing.T) {
 	tmpl, err := template.FromGlobs([]string{})
 	require.NoError(t, err)
 	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
-	ag := newAggrGroup(context.Background(), model.LabelSet{"alertname": "test"},
-		newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+	ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "test"}),
+		newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 	ctx := context.Background()
 	now := time.Now()
@@ -1959,8 +2001,8 @@ func TestRouteLabelsExpireWhenAlertResolves(t *testing.T) {
 		tmpl, err := template.FromGlobs([]string{})
 		require.NoError(t, err)
 		tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
-		ag := newAggrGroup(context.Background(), model.LabelSet{"alertname": "test"},
-			newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+		ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "test"}),
+			newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 		now := time.Now()
 		endsAt := now.Add(30 * time.Minute)
@@ -2005,8 +2047,8 @@ func TestRouteLabelsExtendedAlertsRefreshWithoutRender(t *testing.T) {
 		tmpl, err := template.FromGlobs([]string{})
 		require.NoError(t, err)
 		tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
-		ag := newAggrGroup(context.Background(), model.LabelSet{"alertname": "test"},
-			newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+		ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "test"}),
+			newTestSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
 
 		startsAt := time.Now().Add(-time.Hour)
 		mk := func(endsAt time.Time) *alert.Alert {
@@ -2046,4 +2088,183 @@ func TestRouteLabelsExtendedAlertsRefreshWithoutRender(t *testing.T) {
 		require.True(t, time.Now().Equal(rerendered.renderedAt), "a status flip must render again")
 		require.True(t, rerendered.validUntil.IsZero())
 	})
+}
+
+// TestConcurrentIngestionPreservesUpdateOrder sends bursts of updates per
+// fingerprint, interleaved across many fingerprints, and checks that no
+// aggregation group ends up holding an older update than the last one sent.
+func TestConcurrentIngestionPreservesUpdateOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		confData := `receivers:
+- name: 'prod'
+
+route:
+  group_by: ['alertname']
+  group_wait: 1h
+  group_interval: 1h
+  receiver: 'prod'`
+		conf, err := config.Load(confData)
+		require.NoError(t, err)
+
+		logger := promslog.NewNopLogger()
+		route := NewRoute(conf.Route, nil)
+		reg := prometheus.NewRegistry()
+		alerts, err := mem.NewAlerts(context.Background(), time.Hour, 0, nil, logger, eventrecorder.NopRecorder(), reg, nil)
+		require.NoError(t, err)
+		defer alerts.Close()
+
+		timeout := func(time.Duration) time.Duration { return 0 }
+		recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
+		dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
+		dispatcher.Start(time.Now())
+		defer dispatcher.Stop()
+
+		const (
+			nAlerts = 64 // distinct fingerprints
+			nRounds = 10 // passes over all fingerprints
+			nBurst  = 5  // consecutive updates per fingerprint per round
+		)
+		base := time.Now()
+		seq := 0
+		for round := range nRounds {
+			for i := range nAlerts {
+				for b := range nBurst {
+					seq++
+					version := round*nBurst + b
+					a := alert.New(model.Alert{
+						Labels:      model.LabelSet{"alertname": "Ordered", "instance": model.LabelValue(fmt.Sprint(i))},
+						Annotations: model.LabelSet{"version": model.LabelValue(fmt.Sprint(version))},
+						StartsAt:    base.Add(-time.Minute),
+						EndsAt:      base.Add(time.Duration(version+1) * time.Minute),
+					}, base.Add(time.Duration(seq)*time.Millisecond), false)
+					require.NoError(t, alerts.Put(context.Background(), a))
+				}
+			}
+		}
+		// Wait until the ingestion goroutines have drained the provider.
+		synctest.Wait()
+
+		groups, _, err := dispatcher.Groups(
+			func(*Route) bool { return true },
+			func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
+		)
+		require.NoError(t, err)
+
+		want := fmt.Sprint(nRounds*nBurst - 1)
+		seen := 0
+		for _, g := range groups {
+			for _, a := range g.Alerts {
+				seen++
+				require.Equal(t, want, string(a.Annotations["version"]),
+					"alert %s holds a stale version", a.Labels["instance"])
+			}
+		}
+		require.Equal(t, nAlerts, seen)
+	})
+}
+
+// TestRoutingAllocations checks that matching routes and finding the group of
+// an alert do not allocate, as both run for every alert update.
+func TestRoutingAllocations(t *testing.T) {
+	// AllocsPerRun changes GOMAXPROCS, so keep allocation tests sequential.
+	route := NewRoute(&config.Route{
+		Receiver: "team",
+		GroupBy:  []model.LabelName{"alertname", "cluster"},
+		Routes:   []*config.Route{{Receiver: "team", Match: map[string]string{"env": "prod"}}},
+	}, nil)
+	d, _, _ := setupDispatcher(t, route)
+	d.state.Store(DispatcherStateWaitingToStart)
+	a := newAlert(model.LabelSet{"alertname": "A", "cluster": "c1", "env": "prod"})
+
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		n := 0
+		d.matchSlots(a.Labels, func(*slot) { n++ })
+		if n != 1 {
+			t.Fatal("expected one slot")
+		}
+	}))
+	ctx := context.Background()
+	d.routeAlert(ctx, a) // Creates the group.
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		d.routeAlert(ctx, a)
+	}))
+}
+
+func TestAlertGroupInfo(t *testing.T) {
+	route := NewRoute(&config.Route{
+		Receiver: "team-X",
+		GroupBy:  []model.LabelName{"alertname", "cluster"},
+		Match:    map[string]string{"env": "production"},
+	}, nil)
+	lset := labelset.FromModel(model.LabelSet{
+		"alertname": "TestAlert",
+		"cluster":   "prod-us-east-1",
+	})
+	ag := newAggrGroup(context.Background(), lset, newSlot(route), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), nil)
+	t.Cleanup(func() { ag.next.Stop() })
+
+	// Snapshot is built lazily on first access.
+	require.Nil(t, ag.groupInfo.Load())
+
+	fromCtx, ok := notify.GroupInfo(ag.ctx)
+	require.True(t, ok)
+	require.NotNil(t, ag.groupInfo.Load())
+	require.Equal(t, fromCtx, ag.alertGroupInfo())
+}
+
+func BenchmarkAlertGroupInfo(b *testing.B) {
+	route := NewRoute(&config.Route{
+		Receiver: "team-X",
+		GroupBy:  []model.LabelName{"alertname", "cluster", "service"},
+		Match:    map[string]string{"env": "production"},
+	}, nil)
+	s := newSlot(route)
+	lset := labelset.FromModel(model.LabelSet{
+		"alertname": "TestAlert",
+		"cluster":   "prod-us-east-1",
+		"service":   "alertmanager",
+	})
+	logger := promslog.NewNopLogger()
+	recorder := eventrecorder.NopRecorder()
+
+	b.Run("newAggrGroup", func(b *testing.B) {
+		ctx := context.Background()
+		b.ReportAllocs()
+		for b.Loop() {
+			ag := newAggrGroup(ctx, lset, s, nil, recorder, logger, nil)
+			ag.next.Stop()
+		}
+	})
+
+	b.Run("alertGroupInfo", func(b *testing.B) {
+		ag := newAggrGroup(context.Background(), lset, s, nil, recorder, logger, nil)
+		b.Cleanup(func() { ag.next.Stop() })
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_ = ag.alertGroupInfo()
+		}
+	})
+}
+
+// TestGroupKeyInRouteLabels checks that route label templates see the group
+// key, as notification templates do.
+func TestGroupKeyInRouteLabels(t *testing.T) {
+	t.Parallel()
+	tree := NewRoute(&config.Route{
+		Receiver: "r",
+		GroupBy:  []model.LabelName{"alertname"},
+		Labels:   model.LabelSet{"key": "{{ .GroupKey }}", "aggregation": "{{ .Aggregation }}"},
+	}, nil)
+	tmpl, err := template.FromGlobs(nil)
+	require.NoError(t, err)
+	tmpl.ExternalURL = &url.URL{Scheme: "http", Host: "example.com"}
+	ag := newAggrGroup(context.Background(), labelset.FromModel(model.LabelSet{"alertname": "A"}), newSlot(tree), nil, eventrecorder.NopRecorder(), promslog.NewNopLogger(), tmpl)
+	t.Cleanup(func() { ag.cancel(); ag.next.Stop() })
+
+	got := ag.renderRouteLabels(alert.New(model.Alert{Labels: model.LabelSet{"alertname": "A"}}, time.Time{}, false))
+	require.Equal(t, `{}:{alertname="A"}`, string(got["key"]))
+	require.Equal(t, tree.Aggregation.ID, string(got["aggregation"]))
 }

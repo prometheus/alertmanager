@@ -184,6 +184,49 @@ func TestAlertsPut(t *testing.T) {
 	}
 }
 
+// TestAlertsPutMerge checks which stored timestamps an update of an existing
+// alert keeps. Only an update whose range starts strictly inside the stored
+// range, or that is resolved before the stored EndsAt, takes timestamps from
+// the stored alert; every other overlap leaves the update as sent.
+func TestAlertsPutMerge(t *testing.T) {
+	now := time.Now()
+	s0, e0 := now.Add(-time.Hour), now.Add(time.Hour)
+	labels := model.LabelSet{"alertname": "test"}
+
+	for _, tc := range []struct {
+		name             string
+		startsAt, endsAt time.Time // of the update
+		wantStartsAt     time.Time
+		wantEndsAt       time.Time
+	}{
+		{"identical", s0, e0, s0, e0},
+		{"later EndsAt", s0, e0.Add(time.Hour), s0, e0.Add(time.Hour)},
+		{"covering", s0.Add(-time.Hour), e0.Add(time.Hour), s0.Add(-time.Hour), e0.Add(time.Hour)},
+		{"starts inside", s0.Add(30 * time.Minute), e0.Add(time.Hour), s0, e0.Add(time.Hour)},
+		{"resolved", s0, now.Add(-time.Minute), s0, now.Add(-time.Minute)},
+		{"after", e0.Add(time.Hour), e0.Add(2 * time.Hour), e0.Add(time.Hour), e0.Add(2 * time.Hour)},
+		{"before", s0.Add(-2 * time.Hour), s0.Add(-time.Hour), s0.Add(-2 * time.Hour), s0.Add(-time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alerts, err := NewAlerts(t.Context(), 30*time.Minute, 0, noopCallback{}, promslog.NewNopLogger(), eventrecorder.NopRecorder(), prometheus.NewRegistry(), nil)
+			require.NoError(t, err)
+			t.Cleanup(alerts.Close)
+
+			stored := alert.New(model.Alert{Labels: labels, StartsAt: s0, EndsAt: e0}, now.Add(-time.Minute), false)
+			require.NoError(t, alerts.Put(t.Context(), stored))
+			update := alert.New(model.Alert{Labels: labels, StartsAt: tc.startsAt, EndsAt: tc.endsAt}, now, false)
+			require.NoError(t, alerts.Put(t.Context(), update))
+
+			got, err := alerts.Get(update.Fingerprint())
+			require.NoError(t, err)
+			require.Same(t, update, got, "the update must be stored in place")
+			require.True(t, got.StartsAt.Equal(tc.wantStartsAt), "StartsAt: got %v, want %v", got.StartsAt, tc.wantStartsAt)
+			require.True(t, got.EndsAt.Equal(tc.wantEndsAt), "EndsAt: got %v, want %v", got.EndsAt, tc.wantEndsAt)
+			require.True(t, got.UpdatedAt.Equal(now), "UpdatedAt: got %v, want %v", got.UpdatedAt, now)
+		})
+	}
+}
+
 func TestAlertsSubscribe(t *testing.T) {
 	ctx := t.Context()
 	f := newTestAlerts()
@@ -559,4 +602,70 @@ func TestSubscriberChannelMetrics(t *testing.T) {
 		writeCount := getCounterValue("alertmanager_alerts_subscriber_channel_writes_total", "subscriber", subscriberName)
 		return writeCount == float64(len(alertsToSend))
 	}, 1*time.Second, 10*time.Millisecond, "subscriberChannelWrites should equal the number of alerts sent")
+}
+
+// TestSlurpAndSubscribeShards checks that every update to an alert is
+// delivered on the same shard and that alerts spread evenly over the shards,
+// using labels that repeat a value, which leaves the low bits of their
+// fingerprints identical.
+func TestSlurpAndSubscribeShards(t *testing.T) {
+	t.Parallel()
+	for _, shards := range []int{2, 3, 8} {
+		t.Run(strconv.Itoa(shards), func(t *testing.T) {
+			t.Parallel()
+			alerts, err := NewAlerts(t.Context(), time.Hour, 0, noopCallback{}, promslog.NewNopLogger(), eventrecorder.NopRecorder(), prometheus.NewRegistry(), nil)
+			require.NoError(t, err)
+			t.Cleanup(alerts.Close)
+
+			_, its := alerts.SlurpAndSubscribe("test", shards)
+			require.Len(t, its, shards)
+
+			const n = 4096
+			var (
+				seen    = make([]map[model.Fingerprint]int, shards)
+				readers sync.WaitGroup
+			)
+			// Closing the iterator only marks the listener done; its channels
+			// are closed by the next listener GC, which lets the readers exit.
+			stopReaders := func() {
+				its[0].Close()
+				alerts.gcListeners()
+				readers.Wait()
+			}
+			t.Cleanup(stopReaders)
+			for i, it := range its {
+				seen[i] = map[model.Fingerprint]int{}
+				readers.Go(func() {
+					for a := range it.Next() {
+						seen[i][a.Data.Fingerprint()]++
+					}
+				})
+			}
+
+			now := time.Now()
+			for i := range n {
+				v := model.LabelValue(fmt.Sprintf("host-%d", i))
+				a := alert.New(model.Alert{
+					Labels:   model.LabelSet{"alertname": "A", "instance": v, "hostname": v},
+					StartsAt: now,
+					EndsAt:   now.Add(time.Hour),
+				}, now, false)
+				require.NoError(t, alerts.Put(context.Background(), a))
+				a2 := *a
+				a2.UpdatedAt = now.Add(time.Second)
+				require.NoError(t, alerts.Put(context.Background(), &a2))
+			}
+			stopReaders()
+
+			total := 0
+			for i, m := range seen {
+				for fp, c := range m {
+					require.Equal(t, 2, c, "shard %d saw only one update of %v", i, fp)
+				}
+				require.InDelta(t, n/shards, len(m), 0.3*n/float64(shards), "shard %d", i)
+				total += len(m)
+			}
+			require.Equal(t, n, total)
+		})
+	}
 }
