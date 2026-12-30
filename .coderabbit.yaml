@@ -8,3 +8,6 @@ reviews:
   suggested_reviewers: false
   review_status: false
   in_progress_fortune: false
+  tools:
+    golangci-lint:
+      enabled: false
