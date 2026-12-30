@@ -16,12 +16,14 @@ package rocketchat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -85,22 +87,58 @@ func TestRocketchatMessageText(t *testing.T) {
 	}
 }
 
-func TestRocketchatRetry(t *testing.T) {
-	secret := commoncfg.Secret("xxxxx")
-	notifier, err := New(
-		&RocketchatConfig{
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-			Token:      &secret,
-			TokenID:    &secret,
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
+func TestRocketchatConnectionBreaksWhileReadingBody(t *testing.T) {
+	t.Parallel()
 
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
+	for _, tc := range []struct {
+		name           string
+		statusCode     int
+		received       string
+		expectedErr    string
+		expectedReason notify.Reason
+	}{
+		{
+			name:           "2xx is not a success even if the received part looks like one",
+			statusCode:     http.StatusOK,
+			received:       `{"success":true}`,
+			expectedErr:    `channel "#ops": could not read response body: connection reset`,
+			expectedReason: notify.ClientErrorReason,
+		},
+		{
+			name:           "5xx reports the status code and the received part",
+			statusCode:     http.StatusInternalServerError,
+			received:       "partial",
+			expectedErr:    `channel "#ops": unexpected status code 500: partial`,
+			expectedReason: notify.ServerErrorReason,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			secret := commoncfg.Secret("xxxxx")
+			notifier, err := New(
+				&RocketchatConfig{
+					HTTPConfig: &commoncfg.HTTPClientConfig{},
+					APIURL:     &amcommoncfg.URL{URL: &url.URL{Scheme: "https", Host: "example.com"}},
+					Channel:    "#ops",
+					Token:      &secret,
+					TokenID:    &secret,
+				},
+				test.CreateTmpl(t),
+				promslog.NewNopLogger(),
+			)
+			require.NoError(t, err)
+			notifier.postJSONFunc = func(context.Context, *http.Client, string, io.Reader) (*http.Response, error) {
+				body := io.MultiReader(strings.NewReader(tc.received), iotest.ErrReader(errors.New("connection reset")))
+				return &http.Response{StatusCode: tc.statusCode, Body: io.NopCloser(body)}, nil
+			}
+
+			ctx := notify.WithGroupKey(context.Background(), "1")
+			verdict := notifier.Notify(ctx, alert.New(model.Alert{StartsAt: time.Now()}, time.Time{}, false))
+			require.EqualError(t, verdict.Err(), tc.expectedErr)
+			require.Equal(t, tc.expectedReason, verdict.Reason())
+			require.True(t, verdict.ShouldRetry())
+		})
 	}
 }
 

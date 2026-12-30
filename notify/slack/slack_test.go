@@ -16,6 +16,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -43,23 +45,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 	"github.com/prometheus/alertmanager/template"
 )
-
-func TestSlackRetry(t *testing.T) {
-	notifier, err := New(
-		&SlackConfig{
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
-	}
-}
 
 func TestSlackRedactedURL(t *testing.T) {
 	ctx, u, fn := test.GetContextWithCancelingURL()
@@ -394,6 +379,58 @@ func TestNotifier_Notify_RetryAfterDelay(t *testing.T) {
 	require.True(t, verdict.ShouldRetry())
 	require.Error(t, verdict.Err())
 	require.Equal(t, 1*time.Second, verdict.Delay())
+}
+
+func TestSlackConnectionBreaksWhileReadingBody(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name           string
+		statusCode     int
+		received       string
+		expectedErr    string
+		expectedReason notify.Reason
+	}{
+		{
+			name:           "2xx is not a success even if the received part looks like one",
+			statusCode:     http.StatusOK,
+			received:       "ok",
+			expectedErr:    `channel "#ops": could not read response body: connection reset`,
+			expectedReason: notify.ClientErrorReason,
+		},
+		{
+			name:           "5xx reports the status code and the received part",
+			statusCode:     http.StatusInternalServerError,
+			received:       "partial",
+			expectedErr:    `channel "#ops": unexpected status code 500: partial`,
+			expectedReason: notify.ServerErrorReason,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			notifier, err := New(
+				&SlackConfig{
+					HTTPConfig: &commoncfg.HTTPClientConfig{},
+					APIURL:     &amcommoncfg.SecretURL{URL: &url.URL{Scheme: "https", Host: "example.com"}},
+					Channel:    "#ops",
+				},
+				test.CreateTmpl(t),
+				promslog.NewNopLogger(),
+			)
+			require.NoError(t, err)
+			notifier.postJSONFunc = func(context.Context, *http.Client, string, io.Reader) (*http.Response, error) {
+				body := io.MultiReader(strings.NewReader(tc.received), iotest.ErrReader(errors.New("connection reset")))
+				return &http.Response{StatusCode: tc.statusCode, Body: io.NopCloser(body)}, nil
+			}
+
+			ctx := notify.WithGroupKey(context.Background(), "1")
+			verdict := notifier.Notify(ctx, alert.New(model.Alert{StartsAt: time.Now()}, time.Time{}, false))
+			require.EqualError(t, verdict.Err(), tc.expectedErr)
+			require.Equal(t, tc.expectedReason, verdict.Reason())
+			require.True(t, verdict.ShouldRetry())
+		})
+	}
 }
 
 func TestSlackPostUpdatesToThread(t *testing.T) {
