@@ -245,6 +245,19 @@ func (ws *MockWebhook) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 		start := strfmt.DateTime(a.StartsAt)
 		end := strfmt.DateTime(a.EndsAt)
+		switch a.Status {
+		case "firing":
+			if a.EndsAt.IsZero() {
+				ws.collector.t.Errorf("firing alert %v has a zero endsAt", a.Labels)
+			}
+			// The collector represents firing alerts as Active(start), even
+			// when their deadline has passed in transit.
+			end = strfmt.DateTime{}
+		case "resolved":
+			// Keep the resolution time for comparison with Active(start, end).
+		default:
+			ws.collector.t.Errorf("unexpected alert status %q for %v", a.Status, a.Labels)
+		}
 
 		alerts = append(alerts, &models.GettableAlert{
 			Alert: models.Alert{
