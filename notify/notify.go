@@ -209,6 +209,7 @@ func NewPipelineBuilder(r prometheus.Registerer, ff featurecontrol.Flagger, reco
 // New returns a map of receivers to Stages.
 func (pb *PipelineBuilder) New(
 	receivers map[string][]Integration,
+	receiverLabels map[string]map[string]string,
 	wait func() time.Duration,
 	inhibitor *inhibit.Inhibitor,
 	silencer *silence.Silencer,
@@ -219,12 +220,12 @@ func (pb *PipelineBuilder) New(
 	rs := make(RoutingStage, len(receivers))
 
 	ms := NewClusterGossipSettleStage(peer)
-	is := NewMuteStage(inhibitor, pb.metrics)
 	tas := NewTimeActiveStage(intervener, pb.metrics)
 	tms := NewTimeMuteStage(intervener, pb.metrics)
 	ss := NewMuteStage(silencer, pb.metrics)
 
 	for name := range receivers {
+		is := NewMuteStage(inhibitor.ForReceiver(receiverLabels[name]), pb.metrics)
 		st := createReceiverStage(name, receivers[name], wait, notificationLog, pb.metrics, pb.recorder, pb.ff)
 		if pb.ff.EnableMutedAlertsInNflog() {
 			rs[name] = MutedMultiStage{ms, is, tas, tms, ss, st}

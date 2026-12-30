@@ -1553,8 +1553,10 @@ type InhibitionMutedAlertEvent struct {
 	InhibitRules           []*InhibitRule         `protobuf:"bytes,1,rep,name=inhibit_rules,json=inhibitRules,proto3" json:"inhibit_rules,omitempty"`
 	MutedAlert             *MutedAlert            `protobuf:"bytes,2,opt,name=muted_alert,json=mutedAlert,proto3" json:"muted_alert,omitempty"`
 	InhibitingFingerprints []uint64               `protobuf:"varint,3,rep,packed,name=inhibiting_fingerprints,json=inhibitingFingerprints,proto3" json:"inhibiting_fingerprints,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Empty when the decision was made without a receiver, such as for the API.
+	ReceiverName  string `protobuf:"bytes,4,opt,name=receiver_name,json=receiverName,proto3" json:"receiver_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InhibitionMutedAlertEvent) Reset() {
@@ -1606,6 +1608,13 @@ func (x *InhibitionMutedAlertEvent) GetInhibitingFingerprints() []uint64 {
 		return x.InhibitingFingerprints
 	}
 	return nil
+}
+
+func (x *InhibitionMutedAlertEvent) GetReceiverName() string {
+	if x != nil {
+		return x.ReceiverName
+	}
+	return ""
 }
 
 var File_events_v2_events_proto protoreflect.FileDescriptor
@@ -1742,12 +1751,13 @@ const file_events_v2_events_proto_rawDesc = "" +
 	"\x0fsource_matchers\x18\x01 \x03(\v2\x12.events.v2.MatcherR\x0esourceMatchers\x12;\n" +
 	"\x0ftarget_matchers\x18\x02 \x03(\v2\x12.events.v2.MatcherR\x0etargetMatchers\x12!\n" +
 	"\fequal_labels\x18\x03 \x03(\tR\vequalLabels\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\"\xc9\x01\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"\xee\x01\n" +
 	"\x19InhibitionMutedAlertEvent\x12;\n" +
 	"\rinhibit_rules\x18\x01 \x03(\v2\x16.events.v2.InhibitRuleR\finhibitRules\x126\n" +
 	"\vmuted_alert\x18\x02 \x01(\v2\x15.events.v2.MutedAlertR\n" +
 	"mutedAlert\x127\n" +
-	"\x17inhibiting_fingerprints\x18\x03 \x03(\x04R\x16inhibitingFingerprints*\xf3\x01\n" +
+	"\x17inhibiting_fingerprints\x18\x03 \x03(\x04R\x16inhibitingFingerprints\x12#\n" +
+	"\rreceiver_name\x18\x04 \x01(\tR\freceiverName*\xf3\x01\n" +
 	"\fNotifyReason\x12\x1d\n" +
 	"\x19NOTIFY_REASON_UNSPECIFIED\x10\x00\x12$\n" +
 	" NOTIFY_REASON_FIRST_NOTIFICATION\x10\x01\x12%\n" +

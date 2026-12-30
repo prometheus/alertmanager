@@ -573,6 +573,14 @@ source_matchers:
 # Labels that must have an equal value in the source and target
 # alert for the inhibition to take effect.
 [ equal: '[' <labelname>, ... ']' ]
+
+# A list of matchers on receiver labels. If set, target alerts are only
+# muted for notifications to receivers whose labels match all matchers;
+# other receivers still get them. Every receiver has a `name` label holding
+# its name. If empty, the rule applies to all receivers.
+# The alert status shown by the API and UI ignores rules with receiver matchers.
+receiver_matchers:
+  [ - <matcher> ... ]
 ```
 
 ## Label matchers

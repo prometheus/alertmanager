@@ -183,4 +183,6 @@ message InhibitionMutedAlertEvent {
   repeated InhibitRule inhibit_rules = 1;
   MutedAlert muted_alert = 2;
   repeated uint64 inhibiting_fingerprints = 3;
+  // Empty when the decision was made without a receiver, such as for the API.
+  string receiver_name = 4;
 }
