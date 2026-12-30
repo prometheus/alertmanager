@@ -13,3 +13,9 @@ modules:
     name: prometheus/alertmanager/silence
   # Vendored dependency, only imported.
   - path: proto/vendor
+    lint:
+      ignore:
+        - proto/vendor
+    breaking:
+      ignore:
+        - proto/vendor
