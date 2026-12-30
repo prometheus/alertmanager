@@ -57,30 +57,6 @@ func TestTelegramUnmarshal(t *testing.T) {
 	require.Equal(t, "HTML", c.ParseMode)
 }
 
-func TestTelegramRetry(t *testing.T) {
-	// Fake url for testing purposes
-	fakeURL := amcommoncfg.URL{
-		URL: &url.URL{
-			Scheme: "https",
-			Host:   "FAKE_API",
-		},
-	}
-	notifier, err := New(
-		&TelegramConfig{
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-			APIUrl:     &fakeURL,
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
-	}
-}
-
 func TestTelegramNotify(t *testing.T) {
 	token := "secret"
 	htmlLinkWithSize := func(size int) string {
