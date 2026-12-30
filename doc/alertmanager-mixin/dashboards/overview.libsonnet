@@ -12,7 +12,7 @@ local row = panel.row;
 
     local datasource =
       variable.datasource.new('datasource', 'prometheus')
-      + variable.datasource.generalOptions.withLabel('Data Source')
+      + variable.datasource.generalOptions.withLabel('Data source')
       + variable.datasource.generalOptions.withCurrent('Prometheus')
       + variable.datasource.generalOptions.showOnDashboard.withLabelAndValue(),
 
