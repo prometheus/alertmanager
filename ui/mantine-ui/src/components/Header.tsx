@@ -5,6 +5,7 @@ import { Link, NavLink, Route, Routes } from 'react-router-dom';
 import { AlertsPage } from '@/pages/Alerts.page';
 import { SilencesPage } from '@/pages/Silences.page';
 
+import { ThemeSelector } from './ThemeSelector';
 import classes from './Header.module.css';
 
 const navLinkXPadding = 'md';
@@ -152,7 +153,10 @@ export const Header = () => {
             <Group gap={12} visibleFrom="sm" wrap="nowrap">
               {navLinks}
             </Group>
-            <Group hiddenFrom="sm" ml="auto" wrap="nowrap">
+          </Group>
+          <Group gap="xs" wrap="nowrap" ml="auto">
+            <ThemeSelector />
+            <Group hiddenFrom="sm" wrap="nowrap">
               {mobileNavLinks}
             </Group>
           </Group>

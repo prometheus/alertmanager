@@ -23,6 +23,12 @@ describe('App routing', () => {
     expect(screen.getByRole('banner')).toHaveClass(headerClasses.header);
   });
 
+  it('renders the theme selector in the header', () => {
+    render(<App />);
+
+    expect(screen.getByRole('button', { name: /Switch to .* theme/ })).toBeInTheDocument();
+  });
+
   it('provides navigation from the mobile menu', async () => {
     const user = userEvent.setup();
     render(<App />);
