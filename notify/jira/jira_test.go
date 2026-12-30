@@ -66,6 +66,37 @@ func TestJiraRetry(t *testing.T) {
 	}
 }
 
+func TestJiraRetryOnConnectionError(t *testing.T) {
+	t.Parallel()
+
+	// Close the server right away so that connections to its address are refused.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	srv.Close()
+
+	notifier, err := New(
+		&JiraConfig{
+			APIURL:     &amcommoncfg.URL{URL: u},
+			Project:    "OPS",
+			IssueType:  "Incident",
+			HTTPConfig: &commoncfg.HTTPClientConfig{},
+		},
+		test.CreateTmpl(t),
+		promslog.NewNopLogger(),
+	)
+	require.NoError(t, err)
+
+	ctx := notify.WithGroupKey(t.Context(), "1")
+	verdict := notifier.Notify(ctx, alert.New(model.Alert{
+		Labels:   model.LabelSet{"alertname": "test"},
+		StartsAt: time.Now(),
+		EndsAt:   time.Now().Add(time.Hour),
+	}, time.Time{}, false))
+	require.Error(t, verdict.Err())
+	require.True(t, verdict.ShouldRetry())
+}
+
 func TestSearchExistingIssue(t *testing.T) {
 	expectedJQL := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
