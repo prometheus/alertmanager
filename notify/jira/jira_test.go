@@ -41,16 +41,19 @@ func jiraStringDescription(v string) *jiraDescription {
 	return &jiraDescription{StringDescription: new(v)}
 }
 
-func TestJiraRetry(t *testing.T) {
+func TestJiraRateLimited(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+
 	notifier, err := New(
 		&JiraConfig{
-			APIURL: &amcommoncfg.URL{
-				URL: &url.URL{
-					Scheme: "https",
-					Host:   "example.atlassian.net",
-					Path:   "/rest/api/2",
-				},
-			},
+			APIURL:     &amcommoncfg.URL{URL: u},
 			HTTPConfig: &commoncfg.HTTPClientConfig{},
 		},
 		test.CreateTmpl(t),
@@ -58,12 +61,16 @@ func TestJiraRetry(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
+	ctx := notify.WithGroupKey(context.Background(), "1")
+	verdict := notifier.Notify(ctx, alert.New(model.Alert{
+		Labels:   model.LabelSet{"lbl1": "val1"},
+		StartsAt: time.Now(),
+		EndsAt:   time.Now().Add(time.Hour),
+	}, time.Time{}, false))
 
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "retry - error on status %d", statusCode)
-	}
+	require.ErrorContains(t, verdict.Err(), "unexpected status code 429")
+	require.Equal(t, notify.RateLimitedReason, verdict.Reason())
+	require.True(t, verdict.ShouldRetry())
 }
 
 func TestSearchExistingIssue(t *testing.T) {

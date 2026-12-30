@@ -45,7 +45,6 @@ type Notifier struct {
 	tmpl         *template.Template
 	logger       *slog.Logger
 	client       *http.Client
-	retrier      *notify.Retrier
 	webhookURL   *amcommoncfg.SecretURL
 	postJSONFunc func(ctx context.Context, client *http.Client, url string, body io.Reader) (*http.Response, error)
 }
@@ -72,7 +71,6 @@ func New(c *MSTeamsConfig, t *template.Template, l *slog.Logger, httpOpts ...com
 		tmpl:         t,
 		logger:       l,
 		client:       client,
-		retrier:      &notify.Retrier{},
 		webhookURL:   c.WebhookURL,
 		postJSONFunc: notify.PostJSON,
 	}
@@ -149,10 +147,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	defer notify.Drain(resp)
 
 	// https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using?tabs=cURL#rate-limiting-for-connectors
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

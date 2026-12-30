@@ -44,11 +44,10 @@ import (
 
 // Notifier implements a Notifier for SNS notifications.
 type Notifier struct {
-	conf    *SNSConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  aws.HTTPClient
-	retrier *notify.Retrier
+	conf   *SNSConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client aws.HTTPClient
 }
 
 // New returns a new SNS notification handler.
@@ -58,11 +57,10 @@ func New(c *SNSConfig, t *template.Template, l *slog.Logger, httpOpts ...commonc
 		return nil, err
 	}
 	return &Notifier{
-		conf:    c,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{},
+		conf:   c,
+		tmpl:   t,
+		logger: l,
+		client: client,
 	}, nil
 }
 
@@ -102,15 +100,15 @@ func newAWSBuildableClient(c *SNSConfig) (*awshttp.BuildableClient, error) {
 
 // classifyClientError turns a failure to build the SNS client into a retry
 // decision and a failure reason.
-func (n *Notifier) classifyClientError(err error) notify.NotifyVerdict {
+func classifyClientError(err error) notify.NotifyVerdict {
 	// V2 error handling is different. We don't have awserr.RequestFailure.
 	// We can check for a generic smithy.APIError to see if it's a service error.
 	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
-		// To maintain compatibility with the retrier, we attempt to get an HTTP status code.
 		var respErr *smithyhttp.ResponseError
 		if errors.As(err, &respErr) && respErr.Response != nil {
-			retryable, checkErr := n.retrier.Check(respErr.HTTPStatusCode(), strings.NewReader(apiErr.ErrorMessage()))
-			if retryable {
+			statusCode := respErr.HTTPStatusCode()
+			checkErr := notify.ErrorFromStatusCode(statusCode, apiErr.ErrorMessage())
+			if notify.Retryable(statusCode) {
 				return notify.Retry(0, checkErr, notify.DefaultReason)
 			}
 			return notify.Unrecoverable(checkErr, notify.DefaultReason)
@@ -123,21 +121,19 @@ func (n *Notifier) classifyClientError(err error) notify.NotifyVerdict {
 
 // classifyPublishError turns a failed Publish into a retry decision and a
 // failure reason.
-func (n *Notifier) classifyPublishError(err error) notify.NotifyVerdict {
+func classifyPublishError(err error) notify.NotifyVerdict {
 	// V2 error handling uses errors.As to inspect the error chain.
 	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
 		var statusCode int
 		var respErr *smithyhttp.ResponseError
-		// Try to extract the HTTP status code for the retrier.
 		if errors.As(err, &respErr) && respErr.Response != nil {
 			statusCode = respErr.HTTPStatusCode()
 		}
 
-		// If we got a status code, use the retrier logic.
 		if statusCode != 0 {
-			retryable, checkErr := n.retrier.Check(statusCode, strings.NewReader(apiErr.ErrorMessage()))
+			checkErr := notify.ErrorFromStatusCode(statusCode, apiErr.ErrorMessage())
 			reason := notify.GetFailureReasonFromStatusCode(statusCode)
-			if retryable {
+			if notify.Retryable(statusCode) {
 				return notify.Retry(0, checkErr, reason)
 			}
 			return notify.Unrecoverable(checkErr, reason)
@@ -162,7 +158,7 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 
 	client, err := n.createSNSClient(ctx, apiURL)
 	if err != nil {
-		return n.classifyClientError(err)
+		return classifyClientError(err)
 	}
 
 	publishInput, err := n.createPublishInput(ctx, tmpl, &tmplErr)
@@ -176,7 +172,7 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 
 	publishOutput, err := client.Publish(ctx, publishInput)
 	if err != nil {
-		return n.classifyPublishError(err)
+		return classifyPublishError(err)
 	}
 
 	n.logger.Debug("SNS message successfully published", "message_id", aws.ToString(publishOutput.MessageId), "sequence_number", aws.ToString(publishOutput.SequenceNumber))

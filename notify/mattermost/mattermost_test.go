@@ -36,25 +36,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-var testWebhookURL, _ = url.Parse("https://mattermost.example.com/hooks/xxxxxxxxxxxxxxxxxxxxxxxxxx")
-
-func TestMattermostRetry(t *testing.T) {
-	notifier, err := New(
-		&MattermostConfig{
-			WebhookURL: &amcommoncfg.SecretURL{URL: testWebhookURL},
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "retry - error on status %d", statusCode)
-	}
-}
-
 func TestMattermostTemplating(t *testing.T) {
 	// Create a fake HTTP server to simulate the Mattermost webhook
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

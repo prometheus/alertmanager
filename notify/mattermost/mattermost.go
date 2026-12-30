@@ -38,11 +38,10 @@ const maxTextLenRunes = 16383
 
 // Notifier implements a Notifier for Mattermost notifications.
 type Notifier struct {
-	conf    *MattermostConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *MattermostConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 
 	postJSONFunc func(ctx context.Context, client *http.Client, url string, body io.Reader) (*http.Response, error)
 }
@@ -59,7 +58,6 @@ func New(c *MattermostConfig, t *template.Template, l *slog.Logger, httpOpts ...
 		tmpl:         t,
 		logger:       l,
 		client:       client,
-		retrier:      &notify.Retrier{},
 		postJSONFunc: notify.PostJSON,
 	}, nil
 }
@@ -138,13 +136,10 @@ func (n *Notifier) Notify(ctx context.Context, alrt ...*alert.Alert) notify.Noti
 	}
 	defer notify.Drain(resp)
 
-	// Use a retrier to generate an error message for non-200 responses and
-	// classify them as retriable or not.
-	retry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		err = fmt.Errorf("channel %q: %w", req.Channel, err)
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if retry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

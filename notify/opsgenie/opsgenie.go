@@ -37,11 +37,10 @@ const maxMessageLenRunes = 130
 
 // Notifier implements a Notifier for OpsGenie notifications.
 type Notifier struct {
-	conf    *OpsGenieConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *OpsGenieConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 // New returns a new OpsGenie notifier.
@@ -51,11 +50,10 @@ func New(c *OpsGenieConfig, t *template.Template, l *slog.Logger, httpOpts ...co
 		return nil, err
 	}
 	return &Notifier{
-		conf:    c,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
+		conf:   c,
+		tmpl:   t,
+		logger: l,
+		client: client,
 	}, nil
 }
 
@@ -108,11 +106,11 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		if err != nil {
 			return notify.Retry(0, err, notify.DefaultReason)
 		}
-		shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
+		err = notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body))
 		notify.Drain(resp)
 		if err != nil {
 			reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-			if shouldRetry {
+			if notify.Retryable(resp.StatusCode, http.StatusTooManyRequests) {
 				return notify.Retry(0, err, reason)
 			}
 			return notify.Unrecoverable(err, reason)

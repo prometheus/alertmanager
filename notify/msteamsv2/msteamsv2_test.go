@@ -39,23 +39,6 @@ import (
 // This is a test URL that has been modified to not be valid.
 var testWebhookURL, _ = url.Parse("https://example.westeurope.logic.azure.com:443/workflows/xxx/triggers/manual/paths/invoke?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=xxx")
 
-func TestMSTeamsV2Retry(t *testing.T) {
-	notifier, err := New(
-		&MSTeamsV2Config{
-			WebhookURL: &amcommoncfg.SecretURL{URL: testWebhookURL},
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "retry - error on status %d", statusCode)
-	}
-}
-
 func TestNotifier_Notify_WithReason(t *testing.T) {
 	tests := []struct {
 		name            string

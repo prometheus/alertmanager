@@ -36,29 +36,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-// This is a test URL that has been modified to not be valid.
-var testWebhookURL, _ = url.Parse("https://discord.com/api/webhooks/971139602272503183/78ZWZ4V3xwZUBKRFF-G9m1nRtDtNTChl_WzW6Q4kxShjSB02oLSiPTPa8TS2tTGO9EYf")
-
-// TestDiscordRetry checks that the notifier retries on 5xx and on HTTP 429, and
-// treats every other status code as a permanent failure.
-func TestDiscordRetry(t *testing.T) {
-	notifier, err := New(
-		&DiscordConfig{
-			WebhookURL: &amcommoncfg.SecretURL{URL: testWebhookURL},
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "retry - error on status %d", statusCode)
-	}
-}
-
 func TestDiscordTemplating(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(r.Body)
@@ -143,16 +120,25 @@ func TestDiscordFailureReason(t *testing.T) {
 		name           string
 		statusCode     int
 		expectedReason notify.Reason
+		expectedRetry  bool
 	}{
 		{
 			name:           "client error",
 			statusCode:     http.StatusBadRequest,
 			expectedReason: notify.ClientErrorReason,
+			expectedRetry:  false,
+		},
+		{
+			name:           "rate limited",
+			statusCode:     http.StatusTooManyRequests,
+			expectedReason: notify.RateLimitedReason,
+			expectedRetry:  true,
 		},
 		{
 			name:           "server error",
 			statusCode:     http.StatusInternalServerError,
 			expectedReason: notify.ServerErrorReason,
+			expectedRetry:  true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,6 +169,7 @@ func TestDiscordFailureReason(t *testing.T) {
 			verdict := notifier.Notify(ctx, alrt)
 			require.Error(t, verdict.Err())
 			require.Equal(t, tc.expectedReason, verdict.Reason())
+			require.Equal(t, tc.expectedRetry, verdict.ShouldRetry())
 		})
 	}
 }

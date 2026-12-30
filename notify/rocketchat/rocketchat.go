@@ -38,7 +38,6 @@ type Notifier struct {
 	tmpl    *template.Template
 	logger  *slog.Logger
 	client  *http.Client
-	retrier *notify.Retrier
 	token   string
 	tokenID string
 
@@ -105,7 +104,6 @@ func New(c *RocketchatConfig, t *template.Template, l *slog.Logger, httpOpts ...
 		tmpl:         t,
 		logger:       l,
 		client:       client,
-		retrier:      &notify.Retrier{},
 		postJSONFunc: notify.PostJSON,
 		token:        token,
 		tokenID:      tokenID,
@@ -224,20 +222,22 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 	defer notify.Drain(resp)
 
-	// Use a retrier to generate an error message for non-200 responses and
-	// classify them as retriable or not.
-	retry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	respBody, readErr := io.ReadAll(resp.Body)
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, string(respBody)); err != nil {
 		err = fmt.Errorf("channel %q: %w", body.Channel, err)
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if retry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)
 	}
+	if readErr != nil {
+		err := fmt.Errorf("channel %q: could not read response body: %w", body.Channel, readErr)
+		return notify.Retry(0, err, notify.ClientErrorReason)
+	}
 
 	// Rocketchat web API might return errors with a 200 response code.
-	retry, err = checkResponseError(resp)
+	retry, err := checkJSONResponseError(respBody)
 	if err != nil {
 		err = fmt.Errorf("channel %q: %w", body.Channel, err)
 		if retry {
@@ -247,16 +247,6 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 
 	return notify.Success()
-}
-
-// checkResponseError parses out the error message from Rocketchat API response.
-func checkResponseError(resp *http.Response) (bool, error) {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return true, fmt.Errorf("could not read response body: %w", err)
-	}
-
-	return checkJSONResponseError(body)
 }
 
 // checkJSONResponseError classifies JSON responses from Rocketchat.

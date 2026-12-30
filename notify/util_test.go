@@ -14,10 +14,8 @@
 package notify
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -178,91 +176,46 @@ func (b brokenReader) Read([]byte) (int, error) {
 	return 0, fmt.Errorf("some error")
 }
 
-func TestRetrierCheck(t *testing.T) {
+func TestReadBody(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "invalid request", ReadBody(strings.NewReader("invalid request")))
+	require.Empty(t, ReadBody(nil))
+	require.Empty(t, ReadBody(brokenReader{}))
+}
+
+func TestRetryable(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
-		retrier Retrier
-		status  int
-		body    io.Reader
-
-		retry       bool
-		expectedErr string
+		status    int
+		alsoRetry []int
+		expected  bool
 	}{
-		{
-			retrier: Retrier{},
-			status:  http.StatusOK,
-			body:    bytes.NewBuffer([]byte("ok")),
-
-			retry: false,
-		},
-		{
-			retrier: Retrier{},
-			status:  http.StatusNoContent,
-
-			retry: false,
-		},
-		{
-			retrier: Retrier{},
-			status:  http.StatusBadRequest,
-
-			retry:       false,
-			expectedErr: "unexpected status code 400",
-		},
-		{
-			retrier: Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
-			status:  http.StatusBadRequest,
-			body:    bytes.NewBuffer([]byte("invalid request")),
-
-			retry:       false,
-			expectedErr: "unexpected status code 400: invalid request",
-		},
-		{
-			retrier: Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
-			status:  http.StatusTooManyRequests,
-
-			retry:       true,
-			expectedErr: "unexpected status code 429",
-		},
-		{
-			retrier: Retrier{},
-			status:  http.StatusServiceUnavailable,
-			body:    bytes.NewBuffer([]byte("retry later")),
-
-			retry:       true,
-			expectedErr: "unexpected status code 503: retry later",
-		},
-		{
-			retrier: Retrier{},
-			status:  http.StatusBadGateway,
-			body:    &brokenReader{},
-
-			retry:       true,
-			expectedErr: "unexpected status code 502",
-		},
-		{
-			retrier: Retrier{CustomDetailsFunc: func(status int, b io.Reader) string {
-				if status != http.StatusServiceUnavailable {
-					return "invalid"
-				}
-				bs, _ := io.ReadAll(b)
-				return fmt.Sprintf("server response is %q", string(bs))
-			}},
-			status: http.StatusServiceUnavailable,
-			body:   bytes.NewBuffer([]byte("retry later")),
-
-			retry:       true,
-			expectedErr: "unexpected status code 503: server response is \"retry later\"",
-		},
+		{status: http.StatusMovedPermanently, expected: false},
+		{status: http.StatusBadRequest, expected: false},
+		{status: http.StatusTooManyRequests, expected: false},
+		{status: http.StatusInternalServerError, expected: true},
+		{status: http.StatusNetworkAuthenticationRequired, expected: true},
+		{status: http.StatusTooManyRequests, alsoRetry: []int{http.StatusForbidden, http.StatusTooManyRequests}, expected: true},
+		{status: http.StatusBadRequest, alsoRetry: []int{http.StatusTooManyRequests}, expected: false},
+		{status: http.StatusInternalServerError, alsoRetry: []int{http.StatusTooManyRequests}, expected: true},
 	} {
-		t.Run("", func(t *testing.T) {
-			retry, err := tc.retrier.Check(tc.status, tc.body)
-			require.Equal(t, tc.retry, retry)
-			if tc.expectedErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.EqualError(t, err, tc.expectedErr)
+		t.Run(fmt.Sprintf("%d with %v", tc.status, tc.alsoRetry), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.expected, Retryable(tc.status, tc.alsoRetry...))
 		})
 	}
+}
+
+func TestErrorFromStatusCode(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, ErrorFromStatusCode(http.StatusOK, ""))
+	require.NoError(t, ErrorFromStatusCode(http.StatusNoContent, "ignored"))
+	require.EqualError(t, ErrorFromStatusCode(http.StatusBadRequest, ""), "unexpected status code 400")
+	require.EqualError(t, ErrorFromStatusCode(http.StatusServiceUnavailable, "retry later"), "unexpected status code 503: retry later")
+	require.EqualError(t, ErrorFromStatusCode(http.StatusMovedPermanently, ""), "unexpected status code 301")
 }
 
 func TestGetTemplateDataWithRouteLabels(t *testing.T) {

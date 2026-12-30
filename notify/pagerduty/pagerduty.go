@@ -44,12 +44,11 @@ const (
 
 // Notifier implements a Notifier for PagerDuty notifications.
 type Notifier struct {
-	conf    *PagerdutyConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	apiV1   string // for tests.
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *PagerdutyConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	apiV1  string // for tests.
+	client *http.Client
 }
 
 // New returns a new PagerDuty notifier.
@@ -61,13 +60,6 @@ func New(c *PagerdutyConfig, t *template.Template, l *slog.Logger, httpOpts ...c
 	n := &Notifier{conf: c, tmpl: t, logger: l, client: client}
 	if c.ServiceKey != "" || c.ServiceKeyFile != "" {
 		n.apiV1 = "https://events.pagerduty.com/generic/2010-04-15/create_event.json"
-		// Retrying can solve the issue on 403 (rate limiting) and 5xx response codes.
-		// https://developer.pagerduty.com/docs/events-api-v1-overview#api-response-codes--retry-logic
-		n.retrier = &notify.Retrier{RetryCodes: []int{http.StatusForbidden}, CustomDetailsFunc: errDetails}
-	} else {
-		// Retrying can solve the issue on 429 (rate limiting) and 5xx response codes.
-		// https://developer.pagerduty.com/docs/events-api-v2-overview#response-codes--retry-logic
-		n.retrier = &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}, CustomDetailsFunc: errDetails}
 	}
 	return n, nil
 }
@@ -199,14 +191,16 @@ func (n *Notifier) notifyV1(
 	}
 	defer notify.Drain(resp)
 
-	retry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, errDetails(resp.StatusCode, resp.Body)); err != nil {
+		// Retrying can solve the issue on 403 (rate limiting) and 5xx response codes.
+		// https://developer.pagerduty.com/docs/events-api-v1-overview#api-response-codes--retry-logic
+		retry := notify.Retryable(resp.StatusCode, http.StatusForbidden)
 		if resp.StatusCode == http.StatusForbidden {
 			return retry, notify.RateLimitedReason, err
 		}
 		return retry, notify.GetFailureReasonFromStatusCode(resp.StatusCode), err
 	}
-	return retry, notify.DefaultReason, err
+	return false, notify.DefaultReason, nil
 }
 
 func (n *Notifier) notifyV2(
@@ -300,8 +294,13 @@ func (n *Notifier) notifyV2(
 	}
 	defer notify.Drain(resp)
 
-	retry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	return retry, notify.GetFailureReasonFromStatusCode(resp.StatusCode), err
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, errDetails(resp.StatusCode, resp.Body)); err != nil {
+		// Retrying can solve the issue on 429 (rate limiting) and 5xx response codes.
+		// https://developer.pagerduty.com/docs/events-api-v2-overview#response-codes--retry-logic
+		retry := notify.Retryable(resp.StatusCode, http.StatusTooManyRequests)
+		return retry, notify.GetFailureReasonFromStatusCode(resp.StatusCode), err
+	}
+	return false, notify.DefaultReason, nil
 }
 
 // Notify implements the Notifier interface.

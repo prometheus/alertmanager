@@ -43,12 +43,11 @@ const (
 
 // Notifier implements a Notifier for Pushover notifications.
 type Notifier struct {
-	conf    *PushoverConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
-	apiURL  string // for tests.
+	conf   *PushoverConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
+	apiURL string // for tests.
 }
 
 // New returns a new Pushover notifier.
@@ -58,12 +57,11 @@ func New(c *PushoverConfig, t *template.Template, l *slog.Logger, httpOpts ...co
 		return nil, err
 	}
 	return &Notifier{
-		conf:    c,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{},
-		apiURL:  "https://api.pushover.net/1/messages.json",
+		conf:   c,
+		tmpl:   t,
+		logger: l,
+		client: client,
+		apiURL: "https://api.pushover.net/1/messages.json",
 	}, nil
 }
 
@@ -180,10 +178,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

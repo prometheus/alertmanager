@@ -43,11 +43,10 @@ const (
 
 // Notifier implements a Notifier for telegram notifications.
 type Notifier struct {
-	conf    *TelegramConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *telebot.Bot
-	retrier *notify.Retrier
+	conf   *TelegramConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *telebot.Bot
 }
 
 // New returns a new Telegram notification handler.
@@ -67,11 +66,10 @@ func New(conf *TelegramConfig, t *template.Template, l *slog.Logger, httpOpts ..
 	}
 
 	return &Notifier{
-		conf:    conf,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{},
+		conf:   conf,
+		tmpl:   t,
+		logger: l,
+		client: client,
 	}, nil
 }
 

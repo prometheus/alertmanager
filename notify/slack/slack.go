@@ -48,7 +48,6 @@ func New(c *SlackConfig, t *template.Template, l *slog.Logger, httpOpts ...commo
 		tmpl:         t,
 		logger:       l,
 		client:       client,
-		retrier:      &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
 		postJSONFunc: notify.PostJSON,
 	}, nil
 }
@@ -225,13 +224,11 @@ func (n *Notifier) postRequest(ctx context.Context, u string, req *request, stor
 	}
 	defer notify.Drain(resp)
 
-	// Use a retrier to generate an error message for non-200 responses and
-	// classify them as retriable or not.
-	retry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	body, readErr := io.ReadAll(resp.Body)
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, string(body)); err != nil {
 		err = fmt.Errorf("channel %q: %w", req.Channel, err)
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if retry {
+		if notify.Retryable(resp.StatusCode, http.StatusTooManyRequests) {
 			retryAfter := notify.ParseRetryAfter(resp.Header, received)
 			if retryAfter > 0 {
 				n.logger.Warn("Rate limited by Slack, delaying retry", "retry_after_secs", retryAfter.Seconds())
@@ -241,7 +238,13 @@ func (n *Notifier) postRequest(ctx context.Context, u string, req *request, stor
 		return notify.Unrecoverable(err, reason)
 	}
 
-	retry, err = n.slackResponseHandler(resp, store)
+	if readErr != nil {
+		err := fmt.Errorf("channel %q: could not read response body: %w", req.Channel, readErr)
+		return notify.Retry(0, err, notify.ClientErrorReason)
+	}
+
+	// Slack might return errors with a 200 response code.
+	retry, err := n.slackResponseHandler(resp.Header, body, store)
 	if err != nil {
 		err = fmt.Errorf("channel %q: %w", req.Channel, err)
 		if retry {
@@ -254,12 +257,8 @@ func (n *Notifier) postRequest(ctx context.Context, u string, req *request, stor
 
 // slackResponseHandler parses the response body of the request, handles retryable errors
 // and saves the response timestamp and channelId to nflog.
-func (n *Notifier) slackResponseHandler(resp *http.Response, store *nflog.Store) (bool, error) {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return true, fmt.Errorf("could not read response body: %w", err)
-	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+func (n *Notifier) slackResponseHandler(header http.Header, body []byte, store *nflog.Store) (bool, error) {
+	if !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
 		return checkTextResponseError(body)
 	}
 	var data slackResponse
