@@ -270,6 +270,173 @@ func TestOpsGenie(t *testing.T) {
 	}
 }
 
+func TestOpsGenieVisibleTo(t *testing.T) {
+	u, err := url.Parse("https://opsgenie/api")
+	require.NoError(t, err)
+	tmpl := test.CreateTmpl(t)
+
+	newCfg := func(visibleTo []OpsGenieConfigVisibleTo) *OpsGenieConfig {
+		return &OpsGenieConfig{
+			Message:    `{{ .CommonLabels.Message }}`,
+			VisibleTo:  visibleTo,
+			APIKey:     "key",
+			APIURL:     &amcommoncfg.URL{URL: u},
+			HTTPConfig: &commoncfg.HTTPClientConfig{},
+		}
+	}
+	am := alert.New(model.Alert{
+		Labels: model.LabelSet{
+			"Message":  "message",
+			"TeamName": "TeamA",
+			"TeamType": "Team",
+			"User":     "fred",
+		},
+		StartsAt: time.Now(),
+		EndsAt:   time.Now().Add(time.Hour),
+	}, time.Time{}, false)
+
+	for _, tc := range []struct {
+		title     string
+		visibleTo []OpsGenieConfigVisibleTo
+		expected  string
+	}{
+		{
+			title: "not set",
+			expected: `{"alias":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","message":"message","details":{"Message":"message","TeamName":"TeamA","TeamType":"Team","User":"fred"},"source":""}
+`,
+		},
+		{
+			title: "static and templated entries",
+			visibleTo: []OpsGenieConfigVisibleTo{
+				{ID: "abc", Type: "team"},
+				{Name: `{{ .CommonLabels.TeamName }}`, Type: `{{ .CommonLabels.TeamType }}`},
+				{Username: `{{ .CommonLabels.User }}`, Type: "user"},
+			},
+			expected: `{"alias":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","message":"message","details":{"Message":"message","TeamName":"TeamA","TeamType":"Team","User":"fred"},"source":"","visibleTo":[{"id":"abc","type":"team"},{"name":"TeamA","type":"team"},{"username":"fred","type":"user"}]}
+`,
+		},
+		{
+			title: "entries that render empty are skipped",
+			visibleTo: []OpsGenieConfigVisibleTo{
+				{Name: `{{ .CommonLabels.Missing }}`, Type: `{{ .CommonLabels.Missing }}`},
+				{Name: "TeamB", Type: "team"},
+			},
+			expected: `{"alias":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","message":"message","details":{"Message":"message","TeamName":"TeamA","TeamType":"Team","User":"fred"},"source":"","visibleTo":[{"name":"TeamB","type":"team"}]}
+`,
+		},
+		{
+			title: "static type with empty identifier is skipped",
+			visibleTo: []OpsGenieConfigVisibleTo{
+				{Name: `{{ .CommonLabels.Missing }}`, Type: "team"},
+				{Name: "TeamB", Type: "team"},
+			},
+			expected: `{"alias":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","message":"message","details":{"Message":"message","TeamName":"TeamA","TeamType":"Team","User":"fred"},"source":"","visibleTo":[{"name":"TeamB","type":"team"}]}
+`,
+		},
+		{
+			title: "only empty entries",
+			visibleTo: []OpsGenieConfigVisibleTo{
+				{Name: `{{ .CommonLabels.Missing }}`, Type: `{{ .CommonLabels.Missing }}`},
+			},
+			expected: `{"alias":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","message":"message","details":{"Message":"message","TeamName":"TeamA","TeamType":"Team","User":"fred"},"source":""}
+`,
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			notifier, err := New(newCfg(tc.visibleTo), tmpl, promslog.NewNopLogger())
+			require.NoError(t, err)
+			ctx := notify.WithGroupKey(context.Background(), "1")
+			req, _, err := notifier.createRequests(ctx, am)
+			require.NoError(t, err)
+			require.Len(t, req, 1)
+			require.Equal(t, tc.expected, readBody(t, req[0]))
+		})
+	}
+}
+
+func TestOpsGenieVisibleToRenderedErrors(t *testing.T) {
+	u, err := url.Parse("https://opsgenie/api")
+	require.NoError(t, err)
+	tmpl := test.CreateTmpl(t)
+	am := alert.New(model.Alert{
+		Labels:   model.LabelSet{"Message": "message", "Kind": "Escalation"},
+		StartsAt: time.Now(),
+		EndsAt:   time.Now().Add(time.Hour),
+	}, time.Time{}, false)
+
+	many := func(n, empty int) []OpsGenieConfigVisibleTo {
+		var v []OpsGenieConfigVisibleTo
+		for i := range n {
+			v = append(v, OpsGenieConfigVisibleTo{ID: fmt.Sprintf("id-%d", i), Type: "team"})
+		}
+		for range empty {
+			v = append(v, OpsGenieConfigVisibleTo{Name: `{{ .CommonLabels.Missing }}`, Type: "team"})
+		}
+		return v
+	}
+
+	for _, tc := range []struct {
+		title     string
+		visibleTo []OpsGenieConfigVisibleTo
+		errSub    string
+	}{
+		{
+			title:     "rendered type not allowed",
+			visibleTo: []OpsGenieConfigVisibleTo{{ID: "abc", Type: `{{ .CommonLabels.Kind }}`}},
+			errSub:    `type "escalation"`,
+		},
+		{
+			title:     "rendered type empty with identifier",
+			visibleTo: []OpsGenieConfigVisibleTo{{ID: "abc", Type: `{{ .CommonLabels.Missing }}`}},
+			errSub:    `type ""`,
+		},
+		{
+			title:     "type template fails to render",
+			visibleTo: []OpsGenieConfigVisibleTo{{ID: "abc", Type: `{{ template "missing" . }}`}},
+			errSub:    "templating error",
+		},
+		{
+			title:     "rendered team with username",
+			visibleTo: []OpsGenieConfigVisibleTo{{Username: "fred", Type: `{{ "team" }}`}},
+			errSub:    "not username",
+		},
+		{
+			title:     "rendered user with name",
+			visibleTo: []OpsGenieConfigVisibleTo{{Name: "fred", Type: `{{ "User" }}`}},
+			errSub:    "not name",
+		},
+		{
+			title:     "more than 50 entries",
+			visibleTo: many(51, 0),
+			errSub:    "renders 51 entries",
+		},
+		{
+			title:     "50 entries and empty ones are fine",
+			visibleTo: many(50, 5),
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			notifier, err := New(&OpsGenieConfig{
+				Message:    `{{ .CommonLabels.Message }}`,
+				VisibleTo:  tc.visibleTo,
+				APIKey:     "key",
+				APIURL:     &amcommoncfg.URL{URL: u},
+				HTTPConfig: &commoncfg.HTTPClientConfig{},
+			}, tmpl, promslog.NewNopLogger())
+			require.NoError(t, err)
+			ctx := notify.WithGroupKey(context.Background(), "1")
+			req, retry, err := notifier.createRequests(ctx, am)
+			if tc.errSub == "" {
+				require.NoError(t, err)
+				require.Len(t, req, 1)
+				return
+			}
+			require.ErrorContains(t, err, tc.errSub)
+			require.False(t, retry)
+		})
+	}
+}
+
 func TestOpsGenieWithUpdate(t *testing.T) {
 	u, err := url.Parse("https://test-opsgenie-url")
 	require.NoError(t, err)
