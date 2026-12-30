@@ -35,7 +35,7 @@ import (
 // swagger:model alertGroup
 type AlertGroup struct {
 
-	// Opaque identifier of the aggregation the group belongs to, which with labels identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels. It is the same on all the members of a cluster with the same configuration and does not change with those options.
+	// Identifier of the aggregation the group belongs to.
 	Aggregation string `json:"aggregation,omitempty"`
 
 	// alerts

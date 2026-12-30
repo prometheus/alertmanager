@@ -452,7 +452,7 @@ func init() {
       ],
       "properties": {
         "aggregation": {
-          "description": "Opaque identifier of the aggregation the group belongs to, which with labels identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels. It is the same on all the members of a cluster with the same configuration and does not change with those options.",
+          "description": "Identifier of the aggregation the group belongs to.",
           "type": "string"
         },
         "alerts": {
@@ -1386,7 +1386,7 @@ func init() {
       ],
       "properties": {
         "aggregation": {
-          "description": "Opaque identifier of the aggregation the group belongs to, which with labels identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels. It is the same on all the members of a cluster with the same configuration and does not change with those options.",
+          "description": "Identifier of the aggregation the group belongs to.",
           "type": "string"
         },
         "alerts": {
