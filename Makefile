@@ -78,6 +78,16 @@ apiv2: api/v2/models api/v2/restapi api/v2/client
 api/v2/models api/v2/restapi api/v2/client:  api/v2/openapi.yaml
 	scripts/swagger.sh
 
+PROTOVALIDATE_VERSION ?= main
+PROTOVALIDATE_URL      = https://raw.githubusercontent.com/bufbuild/protovalidate/$(PROTOVALIDATE_VERSION)/proto/protovalidate/buf/validate/validate.proto
+
+.PHONY: update-validate-proto
+# Refresh the vendored protovalidate definitions and regenerate the bindings.
+update-validate-proto:
+	curl -sfL $(PROTOVALIDATE_URL) -o proto/vendor/buf/validate/validate.proto.tmp
+	mv proto/vendor/buf/validate/validate.proto.tmp proto/vendor/buf/validate/validate.proto
+	$(MAKE) proto
+
 .PHONY: fuzz-config
 fuzz-config:
 	go test -fuzz=^Fuzz -fuzztime=5s ./config

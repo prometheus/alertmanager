@@ -8,3 +8,9 @@ plugins:
     out: .
     opt:
       - module=github.com/prometheus/alertmanager
+inputs:
+  - directory: cluster/clusterpb
+  - directory: nflog/nflogpb
+  - directory: proto/api
+  - directory: proto/eventrecorder
+  - directory: silence/silencepb
