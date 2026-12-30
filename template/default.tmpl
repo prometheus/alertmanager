@@ -220,6 +220,19 @@ Alerts Resolved:
 {{ define "rocketchat.default.iconurl" }}{{ end }}
 {{ define "rocketchat.default.text" }}{{ end }}
 
+{{ define "apprise.default.title" }}{{ template "__subject" . }}{{ end }}
+{{ define "apprise.default.message" }}{{ .CommonAnnotations.SortedPairs.Values | join " " }}
+{{ if gt (len .Alerts.Firing) 0 }}
+Alerts Firing:
+{{ template "__text_alert_list" .Alerts.Firing }}
+{{ end }}
+{{ if gt (len .Alerts.Resolved) 0 }}
+Alerts Resolved:
+{{ template "__text_alert_list" .Alerts.Resolved }}
+{{ end }}
+{{ end }}
+{{ define "apprise.default.type" }}{{ if eq .Status "firing" }}failure{{ else }}success{{ end }}{{ end }}
+
 {{ define "mattermost.default.color" }}{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}{{ end }}
 {{ define "mattermost.default.username" }}{{ template "__alertmanager" . }}{{ end }}
 {{ define "mattermost.default.title" }}{{ template "__subject" . }}{{ end }}

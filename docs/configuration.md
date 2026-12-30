@@ -862,6 +862,8 @@ labels:
   [ <labelname>: <labelvalue>, ... ]
 
 # Configurations for several notification integrations.
+apprise_configs:
+  [ - <apprise_config>, ... ]
 discord_configs:
   [ - <discord_config>, ... ]
 email_configs:
@@ -1048,6 +1050,46 @@ A `tls_config` allows configuring TLS connections.
 ## Receiver integration settings
 
 These settings allow configuring specific receiver integrations.
+
+### `<apprise_config>`
+
+Apprise notifications are sent through a self-hosted [Apprise Server](https://github.com/caronc/apprise-api), which passes them on to [the services it supports](https://appriseit.com/services/).
+
+The services and their secrets are saved on the Apprise Server. If the (Apprise) server requires a login, set `basic_auth` in `http_config`.
+
+```yaml
+# Whether to notify about resolved alerts.
+[ send_resolved: <boolean> | default = true ]
+
+# The base URL of the Apprise Server, such as https://apprise.example.com/.
+url: <secret>
+
+# The ID of the configuration saved on the Apprise Server.
+# config_id and config_id_file are mutually exclusive.
+config_id: <secret>
+config_id_file: <filepath>
+
+# The tags of the services to notify. A comma means "or" and a space means
+# "and". Use "all" to notify every service. If empty, only the services without
+# a tag are notified.
+[ tags: <tmpl_string> ]
+
+# Notification title.
+[ title: <tmpl_string> | default = '{{ template "apprise.default.title" . }}' ]
+
+# Notification message.
+[ message: <tmpl_string> | default = '{{ template "apprise.default.message" . }}' ]
+
+# Notification type. Must render to info, success, warning or failure.
+# The default is failure when firing and success when resolved.
+[ type: <tmpl_string> | default = '{{ template "apprise.default.type" . }}' ]
+
+# The format the message is written in: text, markdown or html.
+[ format: <string> | default = "text" ]
+
+# The HTTP client's configuration.
+[ http_config: <http_config> | default = global.http_config ]
+```
 
 ### `<discord_config>`
 

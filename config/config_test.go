@@ -888,6 +888,10 @@ receivers:
 		expectedErr string // The unique error message expected for this integration
 	}{
 		{
+			integration: "apprise_configs",
+			expectedErr: "missing apprise config",
+		},
+		{
 			integration: "discord_configs",
 			expectedErr: "missing discord config",
 		},
@@ -969,6 +973,55 @@ receivers:
 			require.ErrorContains(t, err, tc.expectedErr)
 		})
 	}
+}
+
+func TestAppriseHTTPConfig(t *testing.T) {
+	config, err := Load(`
+global:
+  http_config:
+    follow_redirects: false
+route:
+  receiver: apprise
+receivers:
+- name: apprise
+  apprise_configs:
+  - url: https://apprise.example.com/
+    config_id: my-config
+  - url: https://apprise.example.com/
+    config_id: my-config
+    http_config:
+      follow_redirects: true
+`)
+	require.NoError(t, err)
+
+	configs := config.Receivers[0].AppriseConfigs
+	require.Len(t, configs, 2)
+	require.False(t, configs[0].HTTPConfig.FollowRedirects)
+	require.True(t, configs[1].HTTPConfig.FollowRedirects)
+}
+
+func TestAppriseConfigIDFilePath(t *testing.T) {
+	config, err := Load(`
+route:
+  receiver: apprise
+receivers:
+- name: apprise
+  apprise_configs:
+  - url: https://apprise.example.com/
+    config_id_file: apprise-id
+  - url: https://apprise.example.com/
+    config_id_file: /secrets/apprise-id
+  - url: https://apprise.example.com/
+    config_id: my-config
+`)
+	require.NoError(t, err)
+	resolveFilepaths("/etc/alertmanager", config)
+
+	configs := config.Receivers[0].AppriseConfigs
+	require.Len(t, configs, 3)
+	require.Equal(t, "/etc/alertmanager/apprise-id", configs[0].ConfigIDFile)
+	require.Equal(t, "/secrets/apprise-id", configs[1].ConfigIDFile)
+	require.Empty(t, configs[2].ConfigIDFile)
 }
 
 func TestGlobalAndLocalHTTPConfig(t *testing.T) {
