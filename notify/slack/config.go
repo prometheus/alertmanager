@@ -263,8 +263,15 @@ func ChatUpdateURL(postMessageURL string) string {
 	if err != nil || !strings.HasSuffix(u.Path, "/chat.postMessage") {
 		return strings.TrimSuffix(postMessageURL, "chat.postMessage") + "chat.update"
 	}
+	// Capture the escaped path before changing Path: clearing RawPath
+	// would re-escape Path and turn an escaped proxy prefix such as
+	// team%2Fname into team/name. Replace only the final segment of the
+	// escaped path so Path and RawPath stay consistent.
+	escaped := u.EscapedPath()
 	u.Path = strings.TrimSuffix(u.Path, "chat.postMessage") + "chat.update"
-	u.RawPath = ""
+	if i := strings.LastIndex(escaped, "/"); i >= 0 {
+		u.RawPath = escaped[:i+1] + "chat.update"
+	}
 	u.RawQuery = ""
 	u.ForceQuery = false
 	u.Fragment = ""

@@ -368,10 +368,11 @@ func TestValidateBotTokenAPIURL(t *testing.T) {
 
 func TestChatUpdateURL(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://slack.com/api/chat.postMessage":                "https://slack.com/api/chat.update",
-		"https://slack-proxy.example.com/api/chat.postMessage":  "https://slack-proxy.example.com/api/chat.update",
-		"https://slack-proxy.example.com/chat.postMessage?x=1":  "https://slack-proxy.example.com/chat.update",
-		"https://slack-proxy.example.com/chat.postMessage#frag": "https://slack-proxy.example.com/chat.update",
+		"https://slack.com/api/chat.postMessage":                       "https://slack.com/api/chat.update",
+		"https://slack-proxy.example.com/api/chat.postMessage":         "https://slack-proxy.example.com/api/chat.update",
+		"https://slack-proxy.example.com/chat.postMessage?x=1":         "https://slack-proxy.example.com/chat.update",
+		"https://slack-proxy.example.com/chat.postMessage#frag":        "https://slack-proxy.example.com/chat.update",
+		"https://slack-proxy.example.com/team%2Fname/chat.postMessage": "https://slack-proxy.example.com/team%2Fname/chat.update",
 	} {
 		if got := ChatUpdateURL(in); got != want {
 			t.Errorf("ChatUpdateURL(%q) = %q, want %q", in, got, want)
