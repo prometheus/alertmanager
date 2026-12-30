@@ -691,6 +691,29 @@ receivers:
 	}
 }
 
+func TestResolveTimeoutIsGreaterThanZero(t *testing.T) {
+	in := `
+global:
+    resolve_timeout: 0s
+
+route:
+    receiver: team-X-mails
+
+receivers:
+- name: 'team-X-mails'
+`
+	_, err := Load(in)
+
+	expected := "resolve_timeout must be greater than zero"
+
+	if err == nil {
+		t.Fatalf("no error returned, expected:\n%q", expected)
+	}
+	if err.Error() != expected {
+		t.Errorf("\nexpected:\n%q\ngot:\n%q", expected, err.Error())
+	}
+}
+
 func TestHideConfigSecrets(t *testing.T) {
 	c, err := LoadFile("testdata/conf.good.yml")
 	if err != nil {
