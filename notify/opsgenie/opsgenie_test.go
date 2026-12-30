@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"testing"
@@ -50,6 +51,39 @@ func TestOpsGenieRetry(t *testing.T) {
 		actual, _ := notifier.retrier.Check(statusCode, nil)
 		require.Equal(t, expected, actual, "error on status %d", statusCode)
 	}
+}
+
+func TestOpsGenieRateLimited(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	u, err := url.Parse(srv.URL + "/")
+	require.NoError(t, err)
+
+	notifier, err := New(
+		&OpsGenieConfig{
+			APIURL:     &amcommoncfg.URL{URL: u},
+			APIKey:     "key",
+			HTTPConfig: &commoncfg.HTTPClientConfig{},
+		},
+		test.CreateTmpl(t),
+		promslog.NewNopLogger(),
+	)
+	require.NoError(t, err)
+
+	ctx := notify.WithGroupKey(context.Background(), "1")
+	verdict := notifier.Notify(ctx, alert.New(model.Alert{
+		Labels:   model.LabelSet{"lbl1": "val1"},
+		StartsAt: time.Now(),
+		EndsAt:   time.Now().Add(time.Hour),
+	}, time.Time{}, false))
+
+	require.ErrorContains(t, verdict.Err(), "unexpected status code 429")
+	require.Equal(t, notify.RateLimitedReason, verdict.Reason())
+	require.True(t, verdict.ShouldRetry())
 }
 
 func TestOpsGenieRedactedURL(t *testing.T) {

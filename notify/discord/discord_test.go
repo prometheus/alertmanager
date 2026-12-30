@@ -143,16 +143,25 @@ func TestDiscordFailureReason(t *testing.T) {
 		name           string
 		statusCode     int
 		expectedReason notify.Reason
+		expectedRetry  bool
 	}{
 		{
 			name:           "client error",
 			statusCode:     http.StatusBadRequest,
 			expectedReason: notify.ClientErrorReason,
+			expectedRetry:  false,
+		},
+		{
+			name:           "rate limited",
+			statusCode:     http.StatusTooManyRequests,
+			expectedReason: notify.RateLimitedReason,
+			expectedRetry:  true,
 		},
 		{
 			name:           "server error",
 			statusCode:     http.StatusInternalServerError,
 			expectedReason: notify.ServerErrorReason,
+			expectedRetry:  true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,6 +192,7 @@ func TestDiscordFailureReason(t *testing.T) {
 			verdict := notifier.Notify(ctx, alrt)
 			require.Error(t, verdict.Err())
 			require.Equal(t, tc.expectedReason, verdict.Reason())
+			require.Equal(t, tc.expectedRetry, verdict.ShouldRetry())
 		})
 	}
 }
