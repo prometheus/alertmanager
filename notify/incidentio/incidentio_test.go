@@ -37,25 +37,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-func TestIncidentIORetry(t *testing.T) {
-	notifier, err := New(
-		&IncidentioConfig{
-			URL:              &amcommoncfg.URL{URL: &url.URL{Scheme: "https", Host: "example.com"}},
-			HTTPConfig:       &commoncfg.HTTPClientConfig{},
-			AlertSourceToken: "test-token",
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "retry - error on status %d", statusCode)
-	}
-}
-
 func TestIncidentIORedactedURL(t *testing.T) {
 	ctx, u, fn := test.GetContextWithCancelingURL()
 	defer fn()
@@ -253,43 +234,37 @@ func TestIncidentIORetryScenarios(t *testing.T) {
 func TestIncidentIOErrDetails(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		status int
 		body   io.Reader
 		expect string
 	}{
 		{
 			name:   "empty body",
-			status: http.StatusBadRequest,
 			body:   nil,
 			expect: "",
 		},
 		{
 			name:   "single error field",
-			status: http.StatusBadRequest,
 			body:   bytes.NewBufferString(`{"error":"Invalid request"}`),
 			expect: "Invalid request",
 		},
 		{
 			name:   "message and errors",
-			status: http.StatusBadRequest,
 			body:   bytes.NewBufferString(`{"message":"Validation failed","errors":["Field is required","Value too long"]}`),
 			expect: "Validation failed: Field is required, Value too long",
 		},
 		{
 			name:   "message and error",
-			status: http.StatusTooManyRequests,
 			body:   bytes.NewBufferString(`{"message":"Too many requests","error":"Rate limit exceeded"}`),
 			expect: "Too many requests: Rate limit exceeded",
 		},
 		{
 			name:   "invalid JSON",
-			status: http.StatusBadRequest,
 			body:   bytes.NewBufferString(`{invalid}`),
 			expect: "",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := errDetails(tc.status, tc.body)
+			result := errDetails(tc.body)
 			if tc.expect == "" {
 				require.Empty(t, result)
 			} else {

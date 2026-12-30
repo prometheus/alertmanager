@@ -65,7 +65,6 @@ type Notifier struct {
 	tmpl       *template.Template
 	logger     *slog.Logger
 	client     *http.Client
-	retrier    *notify.Retrier
 	webhookURL *amcommoncfg.SecretURL
 }
 
@@ -80,7 +79,6 @@ func New(c *DiscordConfig, t *template.Template, l *slog.Logger, httpOpts ...com
 		tmpl:       t,
 		logger:     l,
 		client:     client,
-		retrier:    &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
 		webhookURL: c.WebhookURL,
 	}
 	return n, nil
@@ -206,10 +204,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode, http.StatusTooManyRequests) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

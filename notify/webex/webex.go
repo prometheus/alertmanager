@@ -35,11 +35,10 @@ const (
 )
 
 type Notifier struct {
-	conf    *WebexConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *WebexConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 // New returns a new Webex notifier.
@@ -50,11 +49,10 @@ func New(c *WebexConfig, t *template.Template, l *slog.Logger, httpOpts ...commo
 	}
 
 	n := &Notifier{
-		conf:    c,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
+		conf:   c,
+		tmpl:   t,
+		logger: l,
+		client: client,
 	}
 
 	return n, nil
@@ -108,10 +106,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode, http.StatusTooManyRequests) {
 			retryAfter := notify.ParseRetryAfter(resp.Header, received)
 			if retryAfter > 0 {
 				logger.Warn("Rate limited by Webex, delaying retry", "retry_after_secs", retryAfter.Seconds())

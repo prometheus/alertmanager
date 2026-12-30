@@ -83,22 +83,6 @@ func TestVictorOpsCustomFields(t *testing.T) {
 	require.Equal(t, "message", m["Field_A"])
 }
 
-func TestVictorOpsRetry(t *testing.T) {
-	notifier, err := New(
-		&VictorOpsConfig{
-			APIKey:     commoncfg.Secret("secret"),
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-	for statusCode, expected := range test.RetryTests(test.DefaultRetryCodes()) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
-	}
-}
-
 func TestVictorOpsRedactedURL(t *testing.T) {
 	ctx, u, fn := test.GetContextWithCancelingURL()
 	defer fn()

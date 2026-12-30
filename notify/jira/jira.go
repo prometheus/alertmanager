@@ -40,11 +40,10 @@ const (
 
 // Notifier implements a Notifier for JIRA notifications.
 type Notifier struct {
-	conf    *JiraConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *JiraConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 func New(c *JiraConfig, t *template.Template, l *slog.Logger, httpOpts ...commoncfg.HTTPClientOption) (*Notifier, error) {
@@ -54,11 +53,10 @@ func New(c *JiraConfig, t *template.Template, l *slog.Logger, httpOpts ...common
 	}
 
 	return &Notifier{
-		conf:    c,
-		tmpl:    t,
-		logger:  l,
-		client:  client,
-		retrier: &notify.Retrier{RetryCodes: []int{http.StatusTooManyRequests}},
+		conf:   c,
+		tmpl:   t,
+		logger: l,
+		client: client,
 	}, nil
 }
 
@@ -424,8 +422,8 @@ func (n *Notifier) doAPIRequestFullPath(ctx context.Context, method, path string
 		return nil, false, notify.DefaultReason, err
 	}
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, bytes.NewReader(responseBody))
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, string(responseBody)); err != nil {
+		shouldRetry := notify.Retryable(resp.StatusCode, http.StatusTooManyRequests)
 		return nil, shouldRetry, notify.GetFailureReasonFromStatusCode(resp.StatusCode), err
 	}
 

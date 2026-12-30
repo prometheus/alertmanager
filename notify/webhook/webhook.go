@@ -33,11 +33,10 @@ import (
 
 // Notifier implements a Notifier for generic webhooks.
 type Notifier struct {
-	conf    *WebhookConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *WebhookConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 // New returns a new Webhook.
@@ -51,9 +50,6 @@ func New(conf *WebhookConfig, t *template.Template, l *slog.Logger, httpOpts ...
 		tmpl:   t,
 		logger: l,
 		client: client,
-		// Webhooks are assumed to respond with 2xx response codes on a successful
-		// request and 5xx response codes are assumed to be recoverable.
-		retrier: &notify.Retrier{},
 	}, nil
 }
 
@@ -145,10 +141,11 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*alert.Alert) notify.No
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	// Webhooks are assumed to respond with 2xx response codes on a successful
+	// request and 5xx response codes are assumed to be recoverable.
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

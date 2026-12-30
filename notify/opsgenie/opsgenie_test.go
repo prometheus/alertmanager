@@ -36,23 +36,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-func TestOpsGenieRetry(t *testing.T) {
-	notifier, err := New(
-		&OpsGenieConfig{
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
-	}
-}
-
 func TestOpsGenieRateLimited(t *testing.T) {
 	t.Parallel()
 

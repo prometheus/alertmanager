@@ -202,8 +202,7 @@ func TestClassifyClientError(t *testing.T) {
 		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
-			classifyNotifier := &Notifier{retrier: &notify.Retrier{}}
-			verdict := classifyNotifier.classifyClientError(tc.err)
+			verdict := classifyClientError(tc.err)
 			require.Error(t, verdict.Err())
 			require.Equal(t, tc.retry, verdict.ShouldRetry())
 			require.Equal(t, tc.reason, verdict.Reason())
@@ -274,8 +273,7 @@ func TestClassifyPublishError(t *testing.T) {
 		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
-			classifyNotifier := &Notifier{retrier: &notify.Retrier{}}
-			verdict := classifyNotifier.classifyPublishError(tc.err)
+			verdict := classifyPublishError(tc.err)
 			require.Error(t, verdict.Err())
 			require.Equal(t, tc.retry, verdict.ShouldRetry())
 			require.Equal(t, tc.reason, verdict.Reason())

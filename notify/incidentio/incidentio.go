@@ -38,11 +38,10 @@ const (
 
 // Notifier implements a Notifier for incident.io.
 type Notifier struct {
-	conf    *IncidentioConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *IncidentioConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 // New returns a new incident.io notifier.
@@ -82,11 +81,6 @@ func New(conf *IncidentioConfig, t *template.Template, l *slog.Logger, httpOpts 
 		tmpl:   t,
 		logger: l,
 		client: client,
-		// Always retry on 429 (rate limiting) and 5xx response codes.
-		retrier: &notify.Retrier{
-			RetryCodes:        []int{http.StatusTooManyRequests},
-			CustomDetailsFunc: errDetails,
-		},
 	}, nil
 }
 
@@ -218,10 +212,9 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*alert.Alert) notify.No
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, errDetails(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode, http.StatusTooManyRequests) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)
@@ -230,7 +223,7 @@ func (n *Notifier) Notify(ctx context.Context, alerts ...*alert.Alert) notify.No
 }
 
 // errDetails extracts error details from the response for better error messages.
-func errDetails(_ int, body io.Reader) string {
+func errDetails(body io.Reader) string {
 	if body == nil {
 		return ""
 	}

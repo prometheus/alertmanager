@@ -36,11 +36,10 @@ const maxMessageLenRunes = 20480
 
 // Notifier implements a Notifier for Splunk On-Call notifications.
 type Notifier struct {
-	conf    *VictorOpsConfig
-	tmpl    *template.Template
-	logger  *slog.Logger
-	client  *http.Client
-	retrier *notify.Retrier
+	conf   *VictorOpsConfig
+	tmpl   *template.Template
+	logger *slog.Logger
+	client *http.Client
 }
 
 // New returns a new Splunk On-Call notifier.
@@ -54,9 +53,6 @@ func New(c *VictorOpsConfig, t *template.Template, l *slog.Logger, httpOpts ...c
 		tmpl:   t,
 		logger: l,
 		client: client,
-		// Missing documentation therefore assuming only 5xx response codes are
-		// recoverable.
-		retrier: &notify.Retrier{},
 	}, nil
 }
 
@@ -101,10 +97,11 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 	defer notify.Drain(resp)
 
-	shouldRetry, err := n.retrier.Check(resp.StatusCode, resp.Body)
-	if err != nil {
+	// Missing documentation therefore assuming only 5xx response codes are
+	// recoverable.
+	if err := notify.ErrorFromStatusCode(resp.StatusCode, notify.ReadBody(resp.Body)); err != nil {
 		reason := notify.GetFailureReasonFromStatusCode(resp.StatusCode)
-		if shouldRetry {
+		if notify.Retryable(resp.StatusCode) {
 			return notify.Retry(0, err, reason)
 		}
 		return notify.Unrecoverable(err, reason)

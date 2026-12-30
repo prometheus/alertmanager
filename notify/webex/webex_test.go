@@ -36,27 +36,6 @@ import (
 	"github.com/prometheus/alertmanager/notify/test"
 )
 
-func TestWebexRetry(t *testing.T) {
-	testWebhookURL, err := url.Parse("https://api.ciscospark.com/v1/message")
-	require.NoError(t, err)
-
-	notifier, err := New(
-		&WebexConfig{
-			HTTPConfig: &commoncfg.HTTPClientConfig{},
-			APIURL:     &amcommoncfg.URL{URL: testWebhookURL},
-		},
-		test.CreateTmpl(t),
-		promslog.NewNopLogger(),
-	)
-	require.NoError(t, err)
-
-	retryCodes := append(test.DefaultRetryCodes(), http.StatusTooManyRequests)
-	for statusCode, expected := range test.RetryTests(retryCodes) {
-		actual, _ := notifier.retrier.Check(statusCode, nil)
-		require.Equal(t, expected, actual, "error on status %d", statusCode)
-	}
-}
-
 func TestWebexTemplating(t *testing.T) {
 	tc := []struct {
 		name string
