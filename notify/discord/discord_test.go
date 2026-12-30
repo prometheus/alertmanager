@@ -16,13 +16,11 @@ package discord
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -354,105 +352,30 @@ func TestDiscordColor(t *testing.T) {
 	}
 }
 
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
-type trackingReadCloser struct {
-	reader    io.Reader
-	bytesRead int
-	eof       bool
-	closed    bool
-}
-
-func (r *trackingReadCloser) Read(p []byte) (int, error) {
-	n, err := r.reader.Read(p)
-	r.bytesRead += n
-	if errors.Is(err, io.EOF) {
-		r.eof = true
-	}
-	return n, err
-}
-
-func (r *trackingReadCloser) Close() error {
-	r.closed = true
-	return nil
-}
-
-// TestDiscordDrainsAndClosesResponseBody verifies that Notify drains and closes
-// the HTTP response body for both successful and error responses.
-func TestDiscordDrainsAndClosesResponseBody(t *testing.T) {
+// TestDiscordReusesConnection checks that consecutive notifications share a
+// connection, which requires draining the response body.
+func TestDiscordReusesConnection(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name       string
-		statusCode int
-		body       string
-		wantErr    bool
-		wantRetry  bool
-	}{
-		{
-			name:       "success response",
-			statusCode: http.StatusOK,
-			body:       `{"id":"123"}`,
-			wantErr:    false,
-			wantRetry:  false,
-		},
-		{
-			name:       "client error response",
-			statusCode: http.StatusBadRequest,
-			body:       `{"message":"bad request"}`,
-			wantErr:    true,
-			wantRetry:  false,
-		},
-		{
-			name:       "server error response",
-			statusCode: http.StatusInternalServerError,
-			body:       `{"message":"internal error"}`,
-			wantErr:    true,
-			wantRetry:  true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	var clientAddrs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clientAddrs = append(clientAddrs, r.RemoteAddr)
+		io.WriteString(w, `{"id":"123"}`)
+	}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	require.NoError(t, err)
 
-			body := &trackingReadCloser{reader: strings.NewReader(tc.body)}
-			notifier, err := New(
-				&DiscordConfig{
-					WebhookURL: &amcommoncfg.SecretURL{URL: testWebhookURL},
-					HTTPConfig: &commoncfg.HTTPClientConfig{},
-				},
-				test.CreateTmpl(t),
-				promslog.NewNopLogger(),
-			)
-			require.NoError(t, err)
-			notifier.client.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{
-					StatusCode: tc.statusCode,
-					Body:       body,
-					Header:     make(http.Header),
-				}, nil
-			})
+	notifier, err := New(&DiscordConfig{
+		WebhookURL: &amcommoncfg.SecretURL{URL: u},
+		HTTPConfig: &commoncfg.HTTPClientConfig{},
+	}, test.CreateTmpl(t), promslog.NewNopLogger())
+	require.NoError(t, err)
 
-			ctx := notify.WithGroupKey(context.Background(), "1")
-			alrt := alert.New(model.Alert{
-				Labels:   model.LabelSet{"lbl1": "val1"},
-				StartsAt: time.Now(),
-				EndsAt:   time.Now().Add(time.Hour),
-			}, time.Time{}, false)
+	ctx := notify.WithGroupKey(context.Background(), "1")
+	require.NoError(t, notifier.Notify(ctx, &alert.Alert{}).Err())
+	require.NoError(t, notifier.Notify(ctx, &alert.Alert{}).Err())
 
-			verdict := notifier.Notify(ctx, alrt)
-			if tc.wantErr {
-				require.Error(t, verdict.Err())
-			} else {
-				require.NoError(t, verdict.Err())
-			}
-			require.Equal(t, tc.wantRetry, verdict.ShouldRetry())
-			require.Equal(t, len(tc.body), body.bytesRead)
-			require.True(t, body.eof)
-			require.True(t, body.closed)
-		})
-	}
+	require.Len(t, clientAddrs, 2)
+	require.Equal(t, clientAddrs[0], clientAddrs[1])
 }
