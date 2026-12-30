@@ -56,7 +56,7 @@ func recordMuted(ctx context.Context, muted []*alert.Alert) context.Context {
 		hashes = make(map[uint64]struct{}, len(muted))
 	}
 	for _, a := range muted {
-		hashes[hashAlert(a)] = struct{}{}
+		hashes[a.NotificationHash()] = struct{}{}
 	}
 	ctx = WithMutedAlerts(ctx, hashes)
 	return withMutedAlertDetails(ctx, muted)
