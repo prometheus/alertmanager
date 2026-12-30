@@ -56,6 +56,28 @@ func TestUnmarshalHostPort(t *testing.T) {
 			err: true,
 		},
 		{
+			in:  `"localhost:0"`,
+			err: true,
+		},
+		{
+			in:  `"localhost:65536"`,
+			err: true,
+		},
+		{
+			in:  `"localhost:-1"`,
+			err: true,
+		},
+		{
+			in:  `"localhost:99999999999999999999"`,
+			err: true,
+		},
+		{
+			in:      `"localhost:smtp"`,
+			exp:     HostPort{Host: "localhost", Port: "smtp"},
+			yamlOut: "localhost:smtp\n",
+			jsonOut: `"localhost:smtp"`,
+		},
+		{
 			in:  `"localhost:"`,
 			err: true,
 		},
