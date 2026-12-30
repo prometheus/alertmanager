@@ -39,6 +39,7 @@ jobs:
           key: ${{ steps.elm-cache.outputs.cache-primary-key }}
       - run: make assets
       - run: make apiv2
+      - run: make update-validate-proto
       - run: git diff --exit-code
       - run: make assets-tarball
       - uses: prometheus/promci-artifacts/save@9ca3252d07f230d5f923452b4df5697eba4a5bee # v0.1.1
