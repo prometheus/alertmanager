@@ -255,16 +255,6 @@ func ErrorFromStatusCode(statusCode int, details string) error {
 	return fmt.Errorf("unexpected status code %d: %s", statusCode, details)
 }
 
-// Retrier knows when to retry an HTTP request to a receiver. 2xx status codes
-// are successful, anything else is a failure and only 5xx status codes should
-// be retried.
-type Retrier struct {
-	// Function to return additional information in the error message.
-	CustomDetailsFunc func(code int, body io.Reader) string
-	// Additional HTTP status codes that should be retried.
-	RetryCodes []int
-}
-
 // ParseRetryAfter parses the Retry-After header value, which can be either
 // a delay in seconds (integer) or an HTTP-date. Returns zero if absent or unparseable.
 func ParseRetryAfter(h http.Header, received time.Time) time.Duration {
@@ -287,31 +277,6 @@ func ParseRetryAfter(h http.Header, received time.Time) time.Duration {
 		return max(0, t.Sub(now))
 	}
 	return 0
-}
-
-// Check returns a boolean indicating whether the request should be retried
-// and an optional error if the request has failed. If body is not nil, it will
-// be included in the error message.
-func (r *Retrier) Check(statusCode int, body io.Reader) (bool, error) {
-	// 2xx responses are considered to be always successful.
-	if statusCode/100 == 2 {
-		return false, nil
-	}
-
-	// 5xx responses are considered to be always retried.
-	retry := statusCode/100 == 5 || slices.Contains(r.RetryCodes, statusCode)
-
-	s := fmt.Sprintf("unexpected status code %v", statusCode)
-	var details string
-	if r.CustomDetailsFunc != nil {
-		details = r.CustomDetailsFunc(statusCode, body)
-	} else {
-		details = ReadBody(body)
-	}
-	if details != "" {
-		s = fmt.Sprintf("%s: %s", s, details)
-	}
-	return retry, errors.New(s)
 }
 
 // Reason is the failure reason.
