@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -86,6 +87,9 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		return notify.Unrecoverable(err, notify.DefaultReason)
 	}
 
+	// JSON encoding turns every invalid byte into the three byte U+FFFD, which
+	// could push an already truncated message over the limit.
+	message = strings.ToValidUTF8(message, "\uFFFD")
 	message, truncated := notify.TruncateInBytes(message, maxMessageSize)
 	if truncated {
 		logger.Debug("message truncated due to exceeding maximum allowed length by webex", "truncated_message", message)
