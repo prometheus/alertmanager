@@ -45,6 +45,7 @@ func (i *Intervener) Mutes(names []string, now time.Time) (bool, []string, error
 		for _, ti := range interval {
 			if ti.ContainsTime(now.UTC()) {
 				in = append(in, name)
+				break
 			}
 		}
 	}
