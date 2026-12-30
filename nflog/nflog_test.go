@@ -15,16 +15,17 @@ package nflog
 
 import (
 	"bytes"
-	"io"
+	"context"
+	"errors"
+	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	pb "github.com/prometheus/alertmanager/nflog/nflogpb"
+	"github.com/prometheus/alertmanager/statestore"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -135,91 +136,193 @@ func TestLogSnapshot(t *testing.T) {
 	}
 }
 
-func TestWithMaintenance_SupportsCustomCallback(t *testing.T) {
+// memStore is a statestore.Store that keeps the snapshots in memory and
+// records the contexts passed to Save.
+type memStore struct {
+	mtx     sync.Mutex
+	data    map[string][]byte
+	saves   int
+	ctxs    []context.Context
+	loadErr error
+	saveErr error
+}
+
+func newMemStore() *memStore {
+	return &memStore{data: map[string][]byte{}}
+}
+
+func (s *memStore) Load(_ context.Context, name string) ([]byte, error) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	if s.loadErr != nil {
+		return nil, s.loadErr
+	}
+	return s.data[name], nil
+}
+
+func (s *memStore) Save(ctx context.Context, name string, data []byte) error {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	s.ctxs = append(s.ctxs, ctx)
+	if s.saveErr != nil {
+		return s.saveErr
+	}
+	s.data[name] = data
+	s.saves++
+	return nil
+}
+
+func (s *memStore) get() ([]byte, int) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	return s.data[statestore.NotificationLog], s.saves
+}
+
+type ctxKey struct{}
+
+var testReceiver = &pb.Receiver{GroupName: "group", Integration: "webhook", Idx: 0}
+
+// runMaintenance runs Maintenance with the given store for one interval and
+// then stops it. It returns the number of saves after the first interval.
+func runMaintenance(t *testing.T, l *Log, store *memStore) int {
+	t.Helper()
+	ctx := context.WithValue(t.Context(), ctxKey{}, "maintenance")
+	stopc := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		l.Maintenance(ctx, 100*time.Millisecond, stopc)
+	})
+	synctest.Wait()
+
+	// Before the first tick, no maintenance executed.
+	time.Sleep(99 * time.Millisecond)
+	synctest.Wait()
+	_, saves := store.get()
+	require.Zero(t, saves)
+	require.Zero(t, testutil.ToFloat64(l.metrics.maintenanceTotal))
+
+	// Tick once.
+	time.Sleep(1 * time.Millisecond)
+	synctest.Wait()
+	require.EqualValues(t, 1, testutil.ToFloat64(l.metrics.maintenanceTotal))
+	_, saves = store.get()
+
+	close(stopc)
+	wg.Wait()
+	for _, c := range store.ctxs {
+		require.Equal(t, "maintenance", c.Value(ctxKey{}))
+	}
+	return saves
+}
+
+func TestMaintenance_SavesToStore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f, err := os.CreateTemp(t.TempDir(), "snapshot")
-		require.NoError(t, err, "creating temp file failed")
-		stopc := make(chan struct{})
+		store := newMemStore()
 		reg := prometheus.NewPedanticRegistry()
-		opts := Options{
-			Metrics:      reg,
-			SnapshotFile: f.Name(),
-		}
-
-		l, err := New(opts)
+		l, err := New(Options{Metrics: reg, Store: store, Retention: time.Hour})
 		require.NoError(t, err)
+		require.NoError(t, l.Log(testReceiver, "key", []uint64{1}, nil, nil, nil, 0))
 
-		var calls atomic.Int32
-		var wg sync.WaitGroup
+		require.Equal(t, 1, runMaintenance(t, l, store))
 
-		wg.Go(func() {
-			l.Maintenance(100*time.Millisecond, f.Name(), stopc, func() (int64, error) {
-				calls.Add(1)
-				return 0, nil
-			})
-		})
-		stopped := false
-		defer func() {
-			if !stopped {
-				close(stopc)
-				wg.Wait()
-			}
-		}()
-		synctest.Wait()
+		// Stopping runs the maintenance once more.
+		data, saves := store.get()
+		require.Equal(t, 2, saves)
+		var buf bytes.Buffer
+		_, err = l.Snapshot(&buf)
+		require.NoError(t, err)
+		require.Equal(t, buf.Bytes(), data)
 
-		// Before the first tick, no maintenance executed.
-		time.Sleep(99 * time.Millisecond)
-		require.EqualValues(t, 0, calls.Load())
-
-		// Tick once.
-		time.Sleep(1 * time.Millisecond)
-		synctest.Wait()
-		require.EqualValues(t, 1, calls.Load())
-
-		// Stop the maintenance loop. We should get exactly one more execution of the maintenance func.
-		close(stopc)
-		wg.Wait()
-		stopped = true
-
-		require.EqualValues(t, 2, calls.Load())
-		// Check the maintenance metrics.
-		require.NoError(t, testutil.GatherAndCompare(reg, bytes.NewBufferString(`
+		require.NoError(t, testutil.GatherAndCompare(reg, bytes.NewBufferString(fmt.Sprintf(`
 # HELP alertmanager_nflog_maintenance_errors_total How many maintenances were executed for the notification log that failed.
 # TYPE alertmanager_nflog_maintenance_errors_total counter
 alertmanager_nflog_maintenance_errors_total 0
 # HELP alertmanager_nflog_maintenance_total How many maintenances were executed for the notification log.
 # TYPE alertmanager_nflog_maintenance_total counter
 alertmanager_nflog_maintenance_total 2
-`), "alertmanager_nflog_maintenance_total", "alertmanager_nflog_maintenance_errors_total"))
+# HELP alertmanager_nflog_snapshot_size_bytes Size of the last notification log snapshot in bytes.
+# TYPE alertmanager_nflog_snapshot_size_bytes gauge
+alertmanager_nflog_snapshot_size_bytes %d
+`, len(data))), "alertmanager_nflog_maintenance_total", "alertmanager_nflog_maintenance_errors_total", "alertmanager_nflog_snapshot_size_bytes"))
+
+		// A new notification log loads the saved snapshot.
+		l2, err := New(Options{Metrics: prometheus.NewRegistry(), Store: store})
+		require.NoError(t, err)
+		entries, err := l2.Query(QGroupKey("key"), QReceiver(testReceiver))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.Equal(t, []uint64{1}, entries[0].FiringAlerts)
 	})
 }
 
-func TestReplaceFile(t *testing.T) {
-	dir, err := os.MkdirTemp("", "replace_file")
-	require.NoError(t, err, "creating temp dir failed")
+// TestMaintenance_WithoutStore checks that without a store the maintenance
+// only garbage collects, and does not run again when it is stopped.
+func TestMaintenance_WithoutStore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l, err := New(Options{Metrics: prometheus.NewRegistry(), Retention: time.Millisecond})
+		require.NoError(t, err)
+		require.NoError(t, l.Log(testReceiver, "key", []uint64{1}, nil, nil, nil, 0))
 
-	origFilename := filepath.Join(dir, "testfile")
+		runMaintenance(t, l, newMemStore())
+		require.EqualValues(t, 1, testutil.ToFloat64(l.metrics.maintenanceTotal))
+		require.Zero(t, testutil.ToFloat64(l.metrics.maintenanceErrorsTotal))
+		entries, err := l.Query(QGroupKey("key"), QReceiver(testReceiver))
+		require.ErrorIs(t, err, ErrNotFound)
+		require.Empty(t, entries)
+	})
+}
 
-	of, err := os.Create(origFilename)
-	require.NoError(t, err, "creating file failed")
+// TestMaintenance_Errors checks that a failed garbage collection or Save is
+// counted as a failed maintenance run, and that a maintenance run with a
+// failed garbage collection saves no snapshot.
+func TestMaintenance_Errors(t *testing.T) {
+	t.Run("save", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := newMemStore()
+			store.saveErr = errors.New("save failed")
+			l, err := New(Options{Metrics: prometheus.NewRegistry(), Store: store, Retention: time.Hour})
+			require.NoError(t, err)
+			require.NoError(t, l.Log(testReceiver, "key", []uint64{1}, nil, nil, nil, 0))
 
-	nf, err := openReplace(origFilename)
-	require.NoError(t, err, "opening replacement file failed")
+			runMaintenance(t, l, store)
+			require.Len(t, store.ctxs, 2)
+			require.EqualValues(t, 2, testutil.ToFloat64(l.metrics.maintenanceErrorsTotal))
+			// The size of the snapshot that could not be saved.
+			require.Positive(t, testutil.ToFloat64(l.metrics.snapshotSize))
+		})
+	})
+	t.Run("gc", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := newMemStore()
+			l, err := New(Options{Metrics: prometheus.NewRegistry(), Store: store, Retention: time.Hour})
+			require.NoError(t, err)
+			l.st["zero"] = &pb.MeshEntry{ExpiresAt: timestamppb.New(time.Time{})}
 
-	_, err = nf.Write([]byte("test"))
-	require.NoError(t, err, "writing replace file failed")
+			runMaintenance(t, l, store)
+			require.Empty(t, store.ctxs)
+			require.EqualValues(t, 2, testutil.ToFloat64(l.metrics.maintenanceErrorsTotal))
+		})
+	})
+}
 
-	require.NotEqual(t, nf.Name(), of.Name(), "replacement file must have different name while editing")
-	require.NoError(t, nf.Close(), "closing replacement file failed")
-	require.NoError(t, of.Close(), "closing original file failed")
-
-	ofr, err := os.Open(origFilename)
-	require.NoError(t, err, "opening original file failed")
-	defer ofr.Close()
-
-	res, err := io.ReadAll(ofr)
-	require.NoError(t, err, "reading original file failed")
-	require.Equal(t, "test", string(res), "unexpected file contents")
+func TestNewWithStore(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		l, err := New(Options{Metrics: prometheus.NewRegistry(), Store: newMemStore()})
+		require.NoError(t, err)
+		require.Empty(t, l.st)
+	})
+	t.Run("load error", func(t *testing.T) {
+		store := newMemStore()
+		store.loadErr = errors.New("load failed")
+		_, err := New(Options{Metrics: prometheus.NewRegistry(), Store: store})
+		require.ErrorIs(t, err, store.loadErr)
+	})
+	t.Run("corrupt", func(t *testing.T) {
+		store := newMemStore()
+		store.data[statestore.NotificationLog] = []byte("not a snapshot")
+		_, err := New(Options{Metrics: prometheus.NewRegistry(), Store: store})
+		require.Error(t, err)
+	})
 }
 
 func TestStateMerge(t *testing.T) {

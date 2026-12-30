@@ -15,10 +15,7 @@ package silence
 
 import (
 	"bytes"
-	"fmt"
 	"io"
-	"math/rand"
-	"os"
 	"time"
 )
 
@@ -65,13 +62,7 @@ func (s *Silences) loadSnapshot(r io.Reader) error {
 // Snapshot writes the full internal state into the writer and returns the number of bytes
 // written.
 func (s *Silences) Snapshot(w io.Writer) (int64, error) {
-	start := time.Now()
-	defer func() { s.metrics.snapshotDuration.Observe(time.Since(start).Seconds()) }()
-
-	s.mtx.RLock()
-	defer s.mtx.RUnlock()
-
-	b, err := s.st.MarshalBinary()
+	b, err := s.snapshot()
 	if err != nil {
 		return 0, err
 	}
@@ -79,34 +70,13 @@ func (s *Silences) Snapshot(w io.Writer) (int64, error) {
 	return io.Copy(w, bytes.NewReader(b))
 }
 
-// replaceFile wraps a file that is moved to another filename on closing.
-type replaceFile struct {
-	*os.File
-	filename string
-}
+// snapshot serializes the full state.
+func (s *Silences) snapshot() ([]byte, error) {
+	start := time.Now()
+	defer func() { s.metrics.snapshotDuration.Observe(time.Since(start).Seconds()) }()
 
-func (f *replaceFile) Close() error {
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.File.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), f.filename)
-}
+	s.mtx.RLock()
+	defer s.mtx.RUnlock()
 
-// openReplace opens a new temporary file that is moved to filename on closing.
-func openReplace(filename string) (*replaceFile, error) {
-	tmpFilename := fmt.Sprintf("%s.%x", filename, uint64(rand.Int63()))
-
-	f, err := os.Create(tmpFilename)
-	if err != nil {
-		return nil, err
-	}
-
-	rf := &replaceFile{
-		File:     f,
-		filename: filename,
-	}
-	return rf, nil
+	return s.st.MarshalBinary()
 }

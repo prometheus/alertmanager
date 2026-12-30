@@ -39,6 +39,7 @@ import (
 	"github.com/prometheus/alertmanager/notify"
 	"github.com/prometheus/alertmanager/provider/mem"
 	"github.com/prometheus/alertmanager/silence"
+	"github.com/prometheus/alertmanager/statestore"
 	"github.com/prometheus/alertmanager/tracing"
 )
 
@@ -62,17 +63,17 @@ func newTestReloader(t *testing.T) *reloader {
 	t.Cleanup(alerts.Close)
 
 	silences, err := silence.New(silence.Options{
-		SnapshotFile: filepath.Join(dir, "silences"),
-		Logger:       logger,
-		Metrics:      reg,
+		Store:   statestore.NewFileStore(dir),
+		Logger:  logger,
+		Metrics: reg,
 	})
 	require.NoError(t, err)
 	silencer := silence.NewSilencer(silences, logger, rec)
 
 	nflogger, err := nflog.New(nflog.Options{
-		SnapshotFile: filepath.Join(dir, "nflog"),
-		Logger:       logger,
-		Metrics:      reg,
+		Store:   statestore.NewFileStore(dir),
+		Logger:  logger,
+		Metrics: reg,
 	})
 	require.NoError(t, err)
 
