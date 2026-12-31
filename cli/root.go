@@ -152,7 +152,7 @@ func Execute() {
 
 	app.Flag("verbose", "Verbose running information").Short('v').BoolVar(&verbose)
 	app.Flag("alertmanager.url", "Alertmanager to talk to").URLVar(&alertmanagerURL)
-	app.Flag("output", "Output formatter (simple, extended, json)").Short('o').Default("simple").EnumVar(&output, "simple", "extended", "json")
+	app.Flag("output", "Output formatter (simple, extended, json, group). Group alerts by alertname; use simple output for other commands.").Short('o').Default("simple").EnumVar(&output, "simple", "extended", "json", "group")
 	app.Flag("timeout", "Timeout for the executed command").Default("30s").DurationVar(&timeout)
 	app.Flag("http.config.file", "HTTP client configuration file for amtool to connect to Alertmanager.").PlaceHolder("<filename>").ExistingFileVar(&httpConfigFile)
 	app.Flag("version-check", "Check alertmanager version. Use --no-version-check to disable.").Default("true").BoolVar(&versionCheck)
@@ -214,7 +214,9 @@ static configuration:
 		Bool, whether to require a comment on silence creation. Defaults to true
 
 	output
-		Set a default output type. Options are (simple, extended, json)
+		Set a default output type. Options are (simple, extended, json, group).
+		The group format groups alerts by alertname and uses simple output for
+		other commands.
 
 	date.format
 		Sets the output format for dates. Defaults to "2006-01-02 15:04:05 MST"
