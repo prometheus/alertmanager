@@ -100,5 +100,14 @@ func (c *PushoverConfig) Validate() error {
 	if c.HTML && c.Monospace {
 		return errors.New("at most one of monospace & html must be configured")
 	}
+	if time.Duration(c.Retry) < 30*time.Second {
+		return errors.New("pushover retry must be at least 30 seconds")
+	}
+	if c.Expire <= 0 {
+		return errors.New("pushover expire must be positive")
+	}
+	if c.TTL < 0 {
+		return errors.New("pushover ttl must not be negative")
+	}
 	return nil
 }
