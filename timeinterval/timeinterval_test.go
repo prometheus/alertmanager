@@ -800,6 +800,22 @@ months: ['february']
 }
 
 // Tests the entire flow from unmarshalling to containing a time.
+func TestNilLocationMarshal(t *testing.T) {
+	loc := Location{}
+
+	_, err := loc.MarshalText()
+	require.EqualError(t, err, "unable to convert nil location into string")
+
+	_, err = loc.MarshalYAML()
+	require.EqualError(t, err, "unable to convert nil location into string")
+
+	_, err = loc.MarshalJSON()
+	require.EqualError(t, err, "unable to convert nil location into string")
+
+	_, err = json.Marshal(TimeInterval{Location: &loc})
+	require.ErrorContains(t, err, "unable to convert nil location into string")
+}
+
 func TestTimeIntervalComplete(t *testing.T) {
 	for _, tc := range completeTestCases {
 		var ti TimeInterval
