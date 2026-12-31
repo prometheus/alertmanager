@@ -114,5 +114,8 @@ func (c *PagerdutyConfig) Validate() error {
 	if len(c.ServiceKey) > 0 && len(c.ServiceKeyFile) > 0 {
 		return errors.New("at most one of service_key & service_key_file must be configured")
 	}
+	if c.Timeout < 0 {
+		return errors.New("timeout must not be negative in PagerDuty config")
+	}
 	return nil
 }

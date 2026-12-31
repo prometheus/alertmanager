@@ -84,6 +84,9 @@ func (c *IncidentioConfig) Validate() error {
 		return errors.New("cannot specify alert_source_token or alert_source_token_file when using http_config.authorization")
 	}
 
+	if c.Timeout < 0 {
+		return errors.New("timeout must not be negative in incident.io config")
+	}
 	if (c.HTTPConfig != nil && c.HTTPConfig.Authorization == nil) && c.AlertSourceToken == "" && c.AlertSourceTokenFile == "" {
 		return errors.New("at least one of alert_source_token, alert_source_token_file or http_config.authorization must be configured")
 	}

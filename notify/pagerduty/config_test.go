@@ -182,3 +182,18 @@ source: 'alert-manager-source'
 		})
 	}
 }
+
+func TestPagerdutyNegativeTimeout(t *testing.T) {
+	in := `
+routing_key: 'xyz'
+timeout: -5s
+`
+	var cfg PagerdutyConfig
+	err := yaml.UnmarshalStrict([]byte(in), &cfg)
+	if err == nil {
+		t.Fatalf("no error returned, expected: timeout must not be negative in PagerDuty config")
+	}
+	if err.Error() != "timeout must not be negative in PagerDuty config" {
+		t.Errorf("expected: timeout must not be negative in PagerDuty config, got: %v", err)
+	}
+}

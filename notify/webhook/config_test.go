@@ -106,3 +106,18 @@ http_config:
 		t.Errorf("Found password in the YAML cfg: %s\n", ycfg)
 	}
 }
+
+func TestWebhookNegativeTimeout(t *testing.T) {
+	in := `
+url: 'http://example.com'
+timeout: -5s
+`
+	var cfg WebhookConfig
+	err := yaml.UnmarshalStrict([]byte(in), &cfg)
+	if err == nil {
+		t.Fatalf("no error returned, expected: timeout must not be negative in webhook config")
+	}
+	if err.Error() != "timeout must not be negative in webhook config" {
+		t.Errorf("expected: timeout must not be negative in webhook config, got: %v", err)
+	}
+}

@@ -68,5 +68,8 @@ func (c *WebhookConfig) Validate() error {
 	if c.URL != "" && c.URLFile != "" {
 		return errors.New("at most one of url & url_file must be configured")
 	}
+	if c.Timeout < 0 {
+		return errors.New("timeout must not be negative in webhook config")
+	}
 	return nil
 }

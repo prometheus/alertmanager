@@ -331,3 +331,17 @@ actions:
 		}
 	}
 }
+
+func TestSlackNegativeTimeout(t *testing.T) {
+	in := `
+timeout: -5s
+`
+	var cfg SlackConfig
+	err := yaml.UnmarshalStrict([]byte(in), &cfg)
+	if err == nil {
+		t.Fatalf("no error returned, expected: timeout must not be negative in slack config")
+	}
+	if err.Error() != "timeout must not be negative in slack config" {
+		t.Errorf("expected: timeout must not be negative in slack config, got: %v", err)
+	}
+}
