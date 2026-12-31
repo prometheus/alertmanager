@@ -71,7 +71,13 @@ func (c *SNSConfig) UnmarshalYAML(unmarshal func(any) error) error {
 
 // Validate checks the SNSConfig for correctness.
 func (c *SNSConfig) Validate() error {
-	if (c.TargetARN == "") != (c.TopicARN == "") != (c.PhoneNumber == "") {
+	targets := 0
+	for _, target := range []string{c.TargetARN, c.TopicARN, c.PhoneNumber} {
+		if target != "" {
+			targets++
+		}
+	}
+	if targets != 1 {
 		return errors.New("must provide either a Target ARN, Topic ARN, or Phone Number for SNS config")
 	}
 	if err := c.Sigv4.Validate(); err != nil {
