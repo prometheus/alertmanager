@@ -67,7 +67,7 @@ func (c *routingShow) routingShowAction(ctx context.Context, _ *kingpin.ParseCon
 		kingpin.Fatalf("%s", err)
 		return err
 	}
-	route := dispatch.NewRoute(cfg.Route, nil)
+	route := dispatch.NewRoute(cfg.Route, cfg.Aggregations)
 	tree := treeprint.New()
 	convertRouteToTree(route, tree)
 	fmt.Println("Routing tree:")

@@ -806,6 +806,64 @@ route:
 	require.Equal(t, []*slot{route.slot}, slotsFor(model.LabelSet{"service": "api"}))
 }
 
+// TestNamedAggregationGroupsAcrossRoutes checks that routes referencing the
+// same named aggregation share their groups: alerts matched by different
+// routes with the same group labels land in one group.
+func TestNamedAggregationGroupsAcrossRoutes(t *testing.T) {
+	confData := `receivers:
+- name: 'default'
+- name: 'team'
+
+aggregations:
+- name: pages
+  receiver: team
+  group_by: [alertname]
+  group_wait: 10ms
+  group_interval: 10ms
+
+route:
+  receiver: 'default'
+  routes:
+  - matchers: [service=api]
+    aggregation: pages
+  - matchers: [service=db]
+    aggregation: pages`
+	conf, err := config.Load(confData)
+	require.NoError(t, err)
+
+	logger := promslog.NewNopLogger()
+	route := NewRoute(conf.Route, conf.Aggregations)
+	reg := prometheus.NewRegistry()
+	alerts, err := mem.NewAlerts(context.Background(), time.Hour, 0, nil, logger, eventrecorder.NopRecorder(), reg, nil)
+	require.NoError(t, err)
+	defer alerts.Close()
+
+	timeout := func(d time.Duration) time.Duration { return time.Duration(0) }
+	recorder := &recordStage{alerts: make(map[string]map[model.Fingerprint]*alert.Alert)}
+	dispatcher := NewDispatcher(alerts, route, recorder, nil, timeout, testMaintenanceInterval, nil, logger, eventrecorder.NopRecorder(), NewDispatcherMetrics(false, reg, nil), nil)
+	dispatcher.Start(time.Now())
+	defer dispatcher.Stop()
+
+	api := newAlert(model.LabelSet{"alertname": "HighErrorRate", "service": "api"})
+	db := newAlert(model.LabelSet{"alertname": "HighErrorRate", "service": "db"})
+	require.NoError(t, alerts.Put(context.Background(), api, db))
+	require.Eventually(t, func() bool { return len(recorder.Alerts()) == 2 }, 5*time.Second, 10*time.Millisecond)
+
+	require.Equal(t, int32(1), dispatcher.aggrGroupsNum.Load())
+	groups, receivers, err := dispatcher.Groups(
+		func(*Route) bool { return true },
+		func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
+	)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, "pages", groups[0].AggregationID)
+	require.Equal(t, `pages:{alertname="HighErrorRate"}`, groups[0].GroupKey)
+	require.Len(t, groups[0].Alerts, 2)
+	require.Equal(t, "team", groups[0].Receiver)
+	require.Equal(t, []string{"team"}, receivers[api.Fingerprint()])
+	require.Equal(t, []string{"team"}, receivers[db.Fingerprint()])
+}
+
 func TestGroupsWithLimits(t *testing.T) {
 	synctest.Test(t, testGroupsWithLimits)
 }

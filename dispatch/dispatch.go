@@ -104,7 +104,7 @@ type slot struct {
 	opts RouteOpts
 	// groupByNames are the keys of opts.GroupBy, sorted.
 	groupByNames []model.LabelName
-	// matchers are the matchers of the routes, the same for all of them.
+	// matchers are the matchers shared by the routes of the aggregation, or nil.
 	matchers labels.Matchers
 	// routes are the routes feeding the slot, in Walk order.
 	routes []*Route
@@ -127,7 +127,7 @@ func newSlot(r *Route) *slot {
 		aggregation:  r.Aggregation,
 		opts:         r.RouteOpts,
 		groupByNames: slices.Sorted(maps.Keys(r.RouteOpts.GroupBy)),
-		matchers:     r.Matchers,
+		matchers:     r.Aggregation.matchers(),
 		routes:       []*Route{r},
 	}
 }

@@ -71,7 +71,7 @@ func CheckConfig(args []string) error {
 			failed++
 		} else {
 			fmt.Printf("  SUCCESS\n")
-			for _, w := range dispatch.NewRoute(cfg.Route, nil).Warnings() {
+			for _, w := range dispatch.NewRoute(cfg.Route, cfg.Aggregations).Warnings() {
 				fmt.Printf("  WARNING: %s\n", w)
 			}
 		}

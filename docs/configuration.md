@@ -158,6 +158,10 @@ templates:
 # The root node of the routing tree.
 route: <route>
 
+# A list of named aggregations that routes may reference.
+aggregations:
+  [ - <aggregation> ... ]
+
 # A list of notification receivers.
 receivers:
   - <receiver> ...
@@ -217,13 +221,21 @@ their other options are equal too, they share their alert groups, and an alert
 matched by both is grouped once. Otherwise the groups share notification log
 entries if the receiver is the same, so a notification sent for one of them can
 suppress the same notification for the other. Alertmanager and
-`amtool check-config` warn about such routes: merge them, or define a second
-receiver for the same destination.
+`amtool check-config` warn about such routes. Give them one named
+[`<aggregation>`](#aggregation) to combine their alerts, or different ones to
+keep them separate.
 
 See [Alertmanager concepts](https://prometheus.io/docs/alerting/alertmanager/#grouping) for more information on grouping.
 
 ```yaml
 [ receiver: <string> ]
+
+# The name of this route's aggregation (see <aggregation>). Routes referencing
+# a name in top-level `aggregations` take their receiver, grouping and
+# notification options from it and share their alert groups; a name not in
+# `aggregations` may be used on a single route to name its aggregation.
+[ aggregation: <string> ]
+
 # The labels by which incoming alerts are grouped together. For example,
 # multiple alerts coming in for cluster=A and alertname=LatencyHigh would
 # be batched into a single group.
@@ -420,6 +432,70 @@ route:
     active_time_intervals:
       - offhours
       - holidays
+```
+
+### `<aggregation>`
+
+An aggregation is a named set of grouping and notification options: the
+receiver, `group_by`, the timings, the time intervals and the labels. Routes
+reference it with their `aggregation` field instead of setting or inheriting
+those options, and all routes referencing the same aggregation share their
+alert groups. Nothing is inherited from the routing tree: `receiver` and
+`group_by` are required, and the other options take their built-in defaults.
+Child routes do not join the aggregation unless they reference it themselves,
+and inherit the route's options as usual.
+
+A route that does not share its aggregation with another route can also set
+`aggregation: <name>` without an entry in `aggregations`, keeping its own and
+inherited options while giving its groups a stable name.
+
+```yaml
+aggregations:
+  - name: pages
+    receiver: team-pager
+    group_by: [alertname]
+route:
+  receiver: default
+  routes:
+    # Alerts of both services are grouped by alertname across the two routes
+    # and paged once.
+    - matchers: [service="api"]
+      aggregation: pages
+    - matchers: [service="db"]
+      aggregation: pages
+```
+
+The alert groups of a named aggregation have the `aggregation` ID `<name>` and
+group key `<name>:<group labels>`, whereas a plain route uses its matchers from
+the root down, so routes with the same matchers and distinct aggregations do
+not share notification log entries.
+
+```yaml
+# A unique name for the aggregation, referenced by routes. Letters, digits,
+# '_', '.' and '-' only, excluding 16-digit hexadecimal strings.
+name: <string>
+
+# The receiver notified for the alert groups of the aggregation.
+receiver: <string>
+
+# The labels by which alerts are grouped. Use '...' to group by all labels and
+# [] to put all the alerts in one group.
+group_by: '[' <labelname>, ... ']'
+
+# Timings, as for a route, with the built-in defaults.
+[ group_wait: <duration> | default = 30s ]
+[ group_interval: <duration> | default = 5m ]
+[ repeat_interval: <duration> | default = 4h ]
+
+# Time intervals muting or activating the notifications, as for a route.
+mute_time_intervals:
+  [ - <string> ...]
+active_time_intervals:
+  [ - <string> ...]
+
+# Labels attached to the alert groups of the aggregation, as for a route.
+labels:
+  [ <labelname>: <tmpl_string>, ... ]
 ```
 
 ### `<time_interval>`
@@ -2067,7 +2143,7 @@ endpoint:
 {
   "version": "4",
   "groupKey": <string>,              // key identifying the group of alerts (e.g. to deduplicate)
-  "aggregation": <string>,           // opaque identifier of the aggregation the group belongs to, derived from the route's matchers, receiver and group_by; with groupLabels it identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels
+  "aggregation": <string>,           // the configured name of the aggregation the group belongs to, or an opaque identifier derived from the route's matchers, receiver and group_by; with groupLabels it identifies the group, unless routes with the same matchers and receiver differ only in their timings, time intervals or labels
   "truncatedAlerts": <int>,          // how many alerts have been truncated due to "max_alerts"
   "status": "<resolved|firing>",
   "receiver": <string>,

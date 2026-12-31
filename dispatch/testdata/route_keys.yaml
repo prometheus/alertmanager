@@ -311,3 +311,67 @@ cases:
           receiver: team-Y
         - matchers: [bar=baz]
           receiver: team-Y
+  # Routes with a named aggregation key their groups by the aggregation.
+  - name: identical siblings sharing a named aggregation
+    config: |
+      aggregations:
+      - name: pages
+        receiver: team-X
+        group_by: [alertname]
+      route:
+        receiver: team-X
+        routes:
+        - matchers: [foo=bar]
+          aggregation: pages
+          continue: true
+        - matchers: [foo=bar]
+          aggregation: pages
+  - name: identical siblings with distinct named aggregations
+    config: |
+      aggregations:
+      - name: pages
+        receiver: team-X
+        group_by: [alertname]
+      - name: tickets
+        receiver: team-X
+        group_by: [alertname, service]
+      route:
+        receiver: team-X
+        routes:
+        - matchers: [foo=bar]
+          aggregation: pages
+          continue: true
+        - matchers: [foo=bar]
+          aggregation: tickets
+  - name: identical sibling of a route with a named aggregation
+    config: |
+      aggregations:
+      - name: pages
+        receiver: team-X
+        group_by: [alertname]
+      route:
+        receiver: team-X
+        routes:
+        - matchers: [foo=bar]
+          aggregation: pages
+          continue: true
+        - matchers: [foo=bar]
+  - name: children of routes with a named aggregation inherit its receiver
+    warning: 'routes {}/{foo="bar"}/0/{a="1"}/0 and {}/{foo="bar"}/1/{a="1"}/0 have the same matchers and receiver "team-Y" but differ in group_by'
+    config: |
+      aggregations:
+      - name: pages
+        receiver: team-Y
+        group_by: [alertname]
+      route:
+        receiver: team-X
+        routes:
+        - matchers: [foo=bar]
+          aggregation: pages
+          continue: true
+          routes:
+          - matchers: [a=1]
+        - matchers: [foo=bar]
+          receiver: team-Y
+          routes:
+          - matchers: [a=1]

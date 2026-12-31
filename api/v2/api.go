@@ -163,7 +163,7 @@ func (api *API) Update(cfg *config.Config, setAlertStatus setAlertStatusFn) {
 	defer api.mtx.Unlock()
 
 	api.alertmanagerConfig = cfg
-	api.route = dispatch.NewRoute(cfg.Route, nil)
+	api.route = dispatch.NewRoute(cfg.Route, cfg.Aggregations)
 	api.setAlertStatus = setAlertStatus
 }
 
