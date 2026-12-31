@@ -199,3 +199,35 @@ func TestSwapReturnsPrevious(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, prev, "a different fingerprint has no previous alert")
 }
+
+func TestBatch(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	a := NewAlerts().WithPerAlertLimit(2)
+
+	a1 := alert.New(model.Alert{Labels: model.LabelSet{"alertname": "A", "id": "1"}, EndsAt: now.Add(time.Hour)}, now, false)
+	a2 := alert.New(model.Alert{Labels: model.LabelSet{"alertname": "A", "id": "2"}, EndsAt: now.Add(time.Hour)}, now, false)
+	a3 := alert.New(model.Alert{Labels: model.LabelSet{"alertname": "A", "id": "3"}, EndsAt: now.Add(time.Hour)}, now, false)
+
+	a.Batch(func(tx *BatchTx) {
+		_, err := tx.Get(a1.Fingerprint())
+		require.ErrorIs(t, err, ErrNotFound)
+
+		require.NoError(t, tx.Set(a1))
+		got, err := tx.Get(a1.Fingerprint())
+		require.NoError(t, err)
+		require.Same(t, a1, got)
+
+		prev, err := tx.Swap(a2)
+		require.NoError(t, err)
+		require.Nil(t, prev)
+
+		require.ErrorIs(t, tx.Set(a3), ErrLimited)
+	})
+
+	require.Equal(t, 2, a.Len())
+	require.NoError(t, a.DeleteIfNotModified(alert.AlertSlice{a1, a2}, true))
+	a.Batch(func(tx *BatchTx) {
+		require.ErrorIs(t, tx.Set(a1), ErrDestroyed)
+	})
+}
