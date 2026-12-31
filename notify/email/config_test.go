@@ -158,3 +158,66 @@ headers: {X-Custom-Header: CustomValue, X-CUSTOM-HEADER: AnotherValue}
 		})
 	}
 }
+
+func TestEmailXOAuth2Validation(t *testing.T) {
+	for _, tc := range []struct {
+		title  string
+		in     string
+		errMsg string
+	}{
+		{
+			title: "static token",
+			in:    "to: 'a@example.com'\nauth_username: u\nauth_token: t\n",
+		},
+		{
+			title: "oauth2",
+			in:    "to: 'a@example.com'\nauth_username: u\noauth2:\n  client_id: c\n  client_secret: s\n  token_url: https://login.example.com/token\n",
+		},
+		{
+			title:  "token and token file",
+			in:     "to: 'a@example.com'\nauth_token: t\nauth_token_file: /tmp/t\n",
+			errMsg: "at most one of auth_token & auth_token_file must be configured",
+		},
+		{
+			title:  "token and oauth2",
+			in:     "to: 'a@example.com'\nauth_token_file: /tmp/t\noauth2:\n  client_id: c\n  token_url: https://login.example.com/token\n",
+			errMsg: "at most one of auth_token, auth_token_file & oauth2 must be configured",
+		},
+		{
+			title:  "token and password",
+			in:     "to: 'a@example.com'\nauth_token: t\nauth_password_file: /tmp/p\n",
+			errMsg: "cannot be combined with auth_password",
+		},
+		{
+			title:  "token and identity",
+			in:     "to: 'a@example.com'\nauth_token: t\nauth_identity: i\n",
+			errMsg: "cannot be combined with auth_password",
+		},
+		{
+			title:  "oauth2 without client id",
+			in:     "to: 'a@example.com'\noauth2:\n  token_url: https://login.example.com/token\n",
+			errMsg: "oauth2 client_id must be configured",
+		},
+		{
+			title:  "oauth2 without token url",
+			in:     "to: 'a@example.com'\noauth2:\n  client_id: c\n",
+			errMsg: "oauth2 token_url must be configured",
+		},
+		{
+			title:  "oauth2 with two client secrets",
+			in:     "to: 'a@example.com'\noauth2:\n  client_id: c\n  client_secret: s\n  client_secret_file: /tmp/s\n  token_url: https://login.example.com/token\n",
+			errMsg: "at most one of oauth2 client_secret & client_secret_file must be configured",
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			var cfg EmailConfig
+			err := yaml.UnmarshalStrict([]byte(tc.in), &cfg)
+			if tc.errMsg == "" {
+				require.NoError(t, err)
+				require.True(t, cfg.UsesXOAuth2())
+				return
+			}
+			require.ErrorContains(t, err, tc.errMsg)
+		})
+	}
+}
