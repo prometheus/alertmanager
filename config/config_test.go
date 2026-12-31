@@ -1312,6 +1312,19 @@ func TestSlackBothAppTokenAndAPIURL(t *testing.T) {
 	}
 }
 
+func TestSlackAppTokenAndAPIURLFile(t *testing.T) {
+	for name, global := range map[string]string{
+		"app token and api url file":      "  slack_app_token: xoxb-test\n  slack_api_url_file: /nonexistent\n",
+		"app token file and api url file": "  slack_app_token_file: /nonexistent\n  slack_api_url_file: /nonexistent\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := "global:\n" + global + "route:\n  receiver: foo\nreceivers:\n  - name: foo\n"
+			_, err := Load(in)
+			require.EqualError(t, err, "at most one of slack_app_token/slack_app_token_file & slack_api_url/slack_api_url_file must be configured")
+		})
+	}
+}
+
 func TestSlackUpdateMessageWebhookURL(t *testing.T) {
 	_, err := LoadFile("testdata/conf.slack-update-message-and-webhook.yml")
 	if err == nil {
