@@ -80,13 +80,13 @@ func (formatter *ExtendedFormatter) FormatAlerts(alerts []*models.GettableAlert)
 
 // FormatConfig formats the alertmanager status information into a readable string.
 func (formatter *ExtendedFormatter) FormatConfig(status *models.AlertmanagerStatus) error {
-	fmt.Fprintln(formatter.writer, status.Config.Original)
-	fmt.Fprintln(formatter.writer, "buildUser", status.VersionInfo.BuildUser)
-	fmt.Fprintln(formatter.writer, "goVersion", status.VersionInfo.GoVersion)
-	fmt.Fprintln(formatter.writer, "revision", status.VersionInfo.Revision)
-	fmt.Fprintln(formatter.writer, "version", status.VersionInfo.Version)
-	fmt.Fprintln(formatter.writer, "branch", status.VersionInfo.Branch)
-	fmt.Fprintln(formatter.writer, "buildDate", status.VersionInfo.BuildDate)
+	fmt.Fprintln(formatter.writer, *status.Config.Original)
+	fmt.Fprintln(formatter.writer, "buildUser", *status.VersionInfo.BuildUser)
+	fmt.Fprintln(formatter.writer, "goVersion", *status.VersionInfo.GoVersion)
+	fmt.Fprintln(formatter.writer, "revision", *status.VersionInfo.Revision)
+	fmt.Fprintln(formatter.writer, "version", *status.VersionInfo.Version)
+	fmt.Fprintln(formatter.writer, "branch", *status.VersionInfo.Branch)
+	fmt.Fprintln(formatter.writer, "buildDate", *status.VersionInfo.BuildDate)
 	fmt.Fprintln(formatter.writer, "uptime", status.Uptime)
 	return nil
 }
