@@ -964,3 +964,19 @@ func TestIntervenerContainsTime(t *testing.T) {
 		})
 	}
 }
+
+func TestLocation_MarshalJSON(t *testing.T) {
+	t.Parallel()
+	t.Run("nil location", func(t *testing.T) {
+		t.Parallel()
+		b, err := json.Marshal(Location{})
+		require.ErrorContains(t, err, "unable to convert nil location into string")
+		require.Nil(t, b)
+	})
+	t.Run("valid location", func(t *testing.T) {
+		t.Parallel()
+		b, err := json.Marshal(Location{Location: mustLoadLocation("Australia/Sydney")})
+		require.NoError(t, err)
+		require.JSONEq(t, `"Australia/Sydney"`, string(b))
+	})
+}
