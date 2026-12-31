@@ -77,19 +77,20 @@ func (c *OpsGenieConfig) Validate() error {
 		return errors.New("at most one of api_key & api_key_file must be configured")
 	}
 
-	for _, r := range c.Responders {
+	for i := range c.Responders {
+		r := &c.Responders[i]
 		if r.ID == "" && r.Username == "" && r.Name == "" {
-			return fmt.Errorf("opsGenieConfig responder %v has to have at least one of id, username or name specified", r)
+			return fmt.Errorf("opsGenieConfig responder %v has to have at least one of id, username or name specified", *r)
 		}
 
 		isTemplated, err := amcommoncfg.ContainsTemplating(r.Type)
 		if err != nil {
-			return fmt.Errorf("opsGenieConfig responder %v type contains invalid template syntax: %w", r, err)
+			return fmt.Errorf("opsGenieConfig responder %v type contains invalid template syntax: %w", *r, err)
 		}
 		if !isTemplated {
 			r.Type = strings.ToLower(r.Type)
 			if !opsgenieTypeMatcher.MatchString(r.Type) {
-				return fmt.Errorf("opsGenieConfig responder %v type does not match valid options %s", r, opsgenieValidTypesRe)
+				return fmt.Errorf("opsGenieConfig responder %v type does not match valid options %s", *r, opsgenieValidTypesRe)
 			}
 		}
 	}
