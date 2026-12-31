@@ -70,8 +70,8 @@ State is eventually consistent - all cluster members will converge to the same s
 When an Alertmanager starts or rejoins the cluster, it waits for gossip to "settle" before processing notifications. This prevents sending notifications based on incomplete state.
 
 The settling algorithm waits until:
-- The number of peers remains stable for 3 consecutive checks (default interval: push-pull interval)
-- Or a timeout occurs (configurable via context)
+- The number of peers remains stable for 3 consecutive checks (interval: `10 × --cluster.gossip-interval`, default: `2s`)
+- Or a timeout occurs (configurable via `--cluster.settle-timeout`, default: `60s`)
 
 During this time, the instance already receives and stores alerts but defers notification processing.
 
@@ -133,7 +133,7 @@ This staggered timing allows:
 - Subsequent instances to see the notification log entry
 - Deduplication to prevent duplicate sends
 
-**Implementation**: `clusterWait()` in `cmd/alertmanager/main.go:594`
+**Implementation**: `clusterWait()` in `app/cluster.go`
 
 Position is determined by sorting all peer names alphabetically:
 
@@ -288,7 +288,7 @@ Key flags:
 - `--cluster.gossip-interval` - How often to gossip (default: `200ms`)
 - `--cluster.pushpull-interval` - Full state sync interval (default: `60s`)
 - `--cluster.probe-interval` - Peer health check interval (default: `1s`)
-- `--cluster.settle-timeout` - Max time to wait for gossip settling (default: context timeout)
+- `--cluster.settle-timeout` - Max time to wait for gossip settling (default: `60s`)
 
 ### Prometheus Configuration
 
