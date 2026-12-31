@@ -104,7 +104,7 @@ type slot struct {
 	opts RouteOpts
 	// groupByNames are the keys of opts.GroupBy, sorted.
 	groupByNames []model.LabelName
-	// matchers are the matchers shared by the routes of the aggregation, or nil.
+	// matchers are the matchers of a derived aggregation, nil for a named one.
 	matchers labels.Matchers
 	// routes are the routes feeding the slot, in Walk order.
 	routes []*Route

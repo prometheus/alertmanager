@@ -277,10 +277,10 @@ type Aggregation struct {
 	Routes   []*Route `json:"-"` // routes feeding the aggregation, in Walk order
 }
 
-// matchers returns the matchers shared by the routes of the aggregation, or
-// nil when a named aggregation has multiple routes.
+// matchers returns the matchers of a derived aggregation; a named aggregation
+// may have routes with different matchers, so it has none.
 func (a *Aggregation) matchers() labels.Matchers {
-	if len(a.Routes) == 0 || (a.Name != "" && len(a.Routes) > 1) {
+	if a.Name != "" || len(a.Routes) == 0 {
 		return nil
 	}
 	return a.Routes[0].Matchers

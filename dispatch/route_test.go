@@ -1391,7 +1391,7 @@ route:
 	require.Equal(t, "team-d", dRoute.Aggregation.ID)
 	require.Equal(t, "team-d", dRoute.Aggregation.Name)
 	require.Equal(t, "team-d", dRoute.Aggregation.Key)
-	require.Equal(t, dRoute.Matchers, dRoute.Aggregation.matchers())
+	require.Nil(t, dRoute.Aggregation.matchers())
 	require.Equal(t, "default", dRoute.RouteOpts.Receiver)
 	require.Equal(t, map[model.LabelName]struct{}{"service": {}}, dRoute.RouteOpts.GroupBy)
 	require.Equal(t, 5*time.Second, dRoute.RouteOpts.GroupWait)

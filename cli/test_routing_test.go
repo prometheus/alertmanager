@@ -76,6 +76,9 @@ route:
   receiver: default
   routes:
   - matchers: [service=api]
+    receiver: team
+    group_by: [alertname]
+  - matchers: [service=db]
     aggregation: pages
 `)
 	if err != nil {
@@ -85,7 +88,10 @@ route:
 	if got, want := getRouteTreeSlug(root, true, true), "default-route  receiver: default  aggregation: "+root.Aggregation.ID; got != want {
 		t.Fatalf("unexpected slug for the root route: got %q, want %q", got, want)
 	}
-	if got, want := getRouteTreeSlug(root.Routes[0], true, true), `{service="api"}  receiver: team  aggregation: pages`; got != want {
+	if got, want := getRouteTreeSlug(root.Routes[0], true, true), `{service="api"}  receiver: team  aggregation: `+root.Routes[0].Aggregation.ID; got != want {
+		t.Fatalf("unexpected slug for the child route: got %q, want %q", got, want)
+	}
+	if got, want := getRouteTreeSlug(root.Routes[1], true, true), `{service="db"}  receiver: team  aggregation: pages`; got != want {
 		t.Fatalf("unexpected slug for the aggregation route: got %q, want %q", got, want)
 	}
 }

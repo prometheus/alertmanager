@@ -754,13 +754,13 @@ route:
 			name: "name that could be a derived aggregation ID",
 			in: `
 aggregations:
-- name: '0123456789AbCdEf'
+- name: '0123456789abcdef'
   receiver: team-Y
   group_by: [alertname]
 route:
   receiver: team-X
 `,
-			err: `invalid aggregation name "0123456789AbCdEf": 16-digit hexadecimal names are reserved for derived aggregations`,
+			err: `invalid aggregation name "0123456789abcdef": 16-digit hexadecimal names are reserved for derived aggregations`,
 		},
 		{
 			name: "undefined receiver",

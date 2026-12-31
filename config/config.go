@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -598,52 +599,6 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		names[rcv.Name] = struct{}{}
 	}
 
-	aggregations := map[string]*Aggregation{}
-	for i := range c.Aggregations {
-		agg := &c.Aggregations[i]
-		if _, ok := aggregations[agg.Name]; ok {
-			return fmt.Errorf("aggregation %q is not unique", agg.Name)
-		}
-		if _, ok := names[agg.Receiver]; !ok {
-			return fmt.Errorf("undefined receiver %q used in aggregation %q", agg.Receiver, agg.Name)
-		}
-		aggregations[agg.Name] = agg
-	}
-
-	// The root route must not have any matchers as it is the fallback node
-	// for all alerts.
-	if c.Route == nil {
-		return errors.New("no routes provided")
-	}
-	_, rootHasAggregation := aggregations[c.Route.Aggregation]
-	if len(c.Route.Receiver) == 0 && !rootHasAggregation {
-		return errors.New("root route must specify a default receiver")
-	}
-	if len(c.Route.Match) > 0 || len(c.Route.MatchRE) > 0 || len(c.Route.Matchers) > 0 {
-		return errors.New("root route must not have any matchers")
-	}
-	rootMuteTimeIntervals, rootActiveTimeIntervals := c.Route.MuteTimeIntervals, c.Route.ActiveTimeIntervals
-	if agg, ok := aggregations[c.Route.Aggregation]; ok {
-		rootMuteTimeIntervals, rootActiveTimeIntervals = agg.MuteTimeIntervals, agg.ActiveTimeIntervals
-	}
-	if len(rootMuteTimeIntervals) > 0 {
-		return errors.New("root route must not have any mute time intervals")
-	}
-
-	if len(rootActiveTimeIntervals) > 0 {
-		return errors.New("root route must not have any active time intervals")
-	}
-
-	// Validate that all receivers used in the routing tree are defined.
-	if err := checkReceiver(c.Route, names); err != nil {
-		return err
-	}
-
-	// Validate aggregations referenced in the routing tree.
-	if err := checkAggregation(c.Route, aggregations, map[string]struct{}{}); err != nil {
-		return err
-	}
-
 	tiNames := make(map[string]struct{})
 
 	// read mute time intervals until deprecated
@@ -661,17 +616,55 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		tiNames[mt.Name] = struct{}{}
 	}
 
-	for _, agg := range c.Aggregations {
-		for _, name := range agg.MuteTimeIntervals {
+	aggregations := map[string]*Aggregation{}
+	for i := range c.Aggregations {
+		agg := &c.Aggregations[i]
+		if _, ok := aggregations[agg.Name]; ok {
+			return fmt.Errorf("aggregation %q is not unique", agg.Name)
+		}
+		if _, ok := names[agg.Receiver]; !ok {
+			return fmt.Errorf("undefined receiver %q used in aggregation %q", agg.Receiver, agg.Name)
+		}
+		for _, name := range slices.Concat(agg.MuteTimeIntervals, agg.ActiveTimeIntervals) {
 			if _, ok := tiNames[name]; !ok {
 				return fmt.Errorf("undefined time interval %q used in aggregation %q", name, agg.Name)
 			}
 		}
-		for _, name := range agg.ActiveTimeIntervals {
-			if _, ok := tiNames[name]; !ok {
-				return fmt.Errorf("undefined time interval %q used in aggregation %q", name, agg.Name)
-			}
-		}
+		aggregations[agg.Name] = agg
+	}
+
+	// The root route must not have any matchers as it is the fallback node
+	// for all alerts.
+	if c.Route == nil {
+		return errors.New("no routes provided")
+	}
+	rootAgg, rootHasAggregation := aggregations[c.Route.Aggregation]
+	if len(c.Route.Receiver) == 0 && !rootHasAggregation {
+		return errors.New("root route must specify a default receiver")
+	}
+	if len(c.Route.Match) > 0 || len(c.Route.MatchRE) > 0 || len(c.Route.Matchers) > 0 {
+		return errors.New("root route must not have any matchers")
+	}
+	rootMuteTimeIntervals, rootActiveTimeIntervals := c.Route.MuteTimeIntervals, c.Route.ActiveTimeIntervals
+	if rootHasAggregation {
+		rootMuteTimeIntervals, rootActiveTimeIntervals = rootAgg.MuteTimeIntervals, rootAgg.ActiveTimeIntervals
+	}
+	if len(rootMuteTimeIntervals) > 0 {
+		return errors.New("root route must not have any mute time intervals")
+	}
+
+	if len(rootActiveTimeIntervals) > 0 {
+		return errors.New("root route must not have any active time intervals")
+	}
+
+	// Validate that all receivers used in the routing tree are defined.
+	if err := checkReceiver(c.Route, names); err != nil {
+		return err
+	}
+
+	// Validate aggregations referenced in the routing tree.
+	if err := checkAggregation(c.Route, aggregations, map[string]struct{}{}); err != nil {
+		return err
 	}
 
 	return checkTimeInterval(c.Route, tiNames)
@@ -1009,7 +1002,7 @@ var aggregationNameRE = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 // derivedAggregationIDRE matches the 16-digit hexadecimal identifiers of
 // derived aggregations.
-var derivedAggregationIDRE = regexp.MustCompile(`^[0-9a-fA-F]{16}$`)
+var derivedAggregationIDRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func checkAggregationName(name string) error {
 	if !aggregationNameRE.MatchString(name) {
