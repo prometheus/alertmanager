@@ -14,8 +14,11 @@
 package template
 
 import (
+	"encoding/json"
 	tmplhtml "html/template"
 	"net/url"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	tmpltext "text/template"
@@ -483,7 +486,7 @@ func TestTemplateExpansion(t *testing.T) {
 					},
 				},
 			},
-			exp: `[{"status":"firing","labels":{"alertname":"test"},"annotations":null,"startsAt":"0001-01-01T00:00:00Z","endsAt":"0001-01-01T00:00:00Z","generatorURL":"","fingerprint":""}]`,
+			exp: `[{"status":"firing","labels":{"alertname":"test"},"annotations":null,"startsAt":"0001-01-01T00:00:00.000Z","endsAt":"0001-01-01T00:00:00.000Z","generatorURL":"","fingerprint":""}]`,
 		},
 		{
 			title: "Template using toJson with Alerts.Firing()",
@@ -494,7 +497,7 @@ func TestTemplateExpansion(t *testing.T) {
 					{Status: "resolved"},
 				},
 			},
-			exp: `[{"status":"firing","labels":null,"annotations":null,"startsAt":"0001-01-01T00:00:00Z","endsAt":"0001-01-01T00:00:00Z","generatorURL":"","fingerprint":""}]`,
+			exp: `[{"status":"firing","labels":null,"annotations":null,"startsAt":"0001-01-01T00:00:00.000Z","endsAt":"0001-01-01T00:00:00.000Z","generatorURL":"","fingerprint":""}]`,
 		},
 		{
 			title: "Template using base64encode",
@@ -622,6 +625,32 @@ func TestTemplateExpansion(t *testing.T) {
 				},
 			},
 			exp: "v-v",
+		},
+		{
+			title: "Template StartsAt and EndsAt time formatting",
+			in:    `{{ range .Alerts }}{{ .StartsAt }} - {{ .EndsAt }}{{ end }}`,
+			data: Data{
+				Alerts: Alerts{
+					Alert{
+						StartsAt: time.Date(2023, 11, 14, 15, 49, 0, 0, time.UTC),
+						EndsAt:   time.Date(2023, 11, 14, 18, 22, 36, 2000000, time.UTC),
+					},
+				},
+			},
+			exp: "2023-11-14 15:49:00 +0000 UTC - 2023-11-14 18:22:36.002 +0000 UTC",
+		},
+		{
+			title: "Template using time functions with StartsAt and EndsAt",
+			in:    `{{ range .Alerts }}{{ .StartsAt | date "2006-01-02" }} {{ .EndsAt.Sub .StartsAt }}{{ end }}`,
+			data: Data{
+				Alerts: Alerts{
+					Alert{
+						StartsAt: time.Date(2023, 11, 14, 15, 49, 0, 0, time.UTC),
+						EndsAt:   time.Date(2023, 11, 14, 15, 50, 0, 0, time.UTC),
+					},
+				},
+			},
+			exp: "2023-11-14 1m0s",
 		},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
@@ -900,7 +929,7 @@ func TestTemplateFuncs(t *testing.T) {
 				{Status: "resolved"},
 			},
 		},
-		exp: `[{"status":"firing","labels":{"alertname":"test"},"annotations":null,"startsAt":"0001-01-01T00:00:00Z","endsAt":"0001-01-01T00:00:00Z","generatorURL":"","fingerprint":""}]`,
+		exp: `[{"status":"firing","labels":{"alertname":"test"},"annotations":null,"startsAt":"0001-01-01T00:00:00.000Z","endsAt":"0001-01-01T00:00:00.000Z","generatorURL":"","fingerprint":""}]`,
 	}, {
 		title: "Template using toDate with valid input",
 		in:    `{{ toDate "2006-01-02" "2024-03-15" | date "02 Jan 2006" }}`,
@@ -1169,4 +1198,114 @@ func BenchmarkTypesAlerts(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestTemplateDataJSONFormat(t *testing.T) {
+	t.Parallel()
+
+	data := Data{
+		Receiver: "some-receiver",
+		Status:   "resolved",
+		Alerts: Alerts{
+			Alert{
+				Status:       "resolved",
+				Labels:       KV{"testAlertLabel": "testAlertLabelValue"},
+				Annotations:  KV{"testAlertAnnotation": "testAlertAnnotationValue"},
+				StartsAt:     time.Date(2023, 11, 14, 15, 49, 0, 0, time.UTC),
+				EndsAt:       time.Date(2023, 11, 14, 18, 22, 36, 2000000, time.UTC),
+				GeneratorURL: "localhost:9090",
+				Fingerprint:  "someFingerprint",
+			},
+		},
+		GroupLabels:       KV{"testGroupLabel": "testGroupLabelValue"},
+		CommonLabels:      KV{"testCommonLabel": "testCommonLabelValue"},
+		CommonAnnotations: KV{"testCommonAnnotation": "testCommonAnnotationValue"},
+		ExternalURL:       "localhost:9090",
+	}
+
+	jsonBytes, err := json.Marshal(data)
+
+	require.NoError(t, err)
+	require.JSONEq(
+		t,
+		`{
+			"receiver":"some-receiver",
+			"status":"resolved",
+			"alerts":[
+				{
+					"status":"resolved",
+					"labels":{"testAlertLabel":"testAlertLabelValue"},
+					"annotations":{"testAlertAnnotation":"testAlertAnnotationValue"},
+					"startsAt":"2023-11-14T15:49:00.000Z",
+					"endsAt":"2023-11-14T18:22:36.002Z",
+					"generatorURL":"localhost:9090",
+					"fingerprint":"someFingerprint"
+				}
+			],
+			"groupLabels":{"testGroupLabel":"testGroupLabelValue"},
+			"commonLabels":{"testCommonLabel":"testCommonLabelValue"},
+			"commonAnnotations":{"testCommonAnnotation":"testCommonAnnotationValue"},
+			"externalURL":"localhost:9090",
+			"notification_reason":"",
+			"routeLabels":null
+		}`,
+		string(jsonBytes),
+	)
+}
+
+func TestAlertMarshalJSONTime(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		title string
+		in    time.Time
+		exp   string
+	}{
+		{
+			title: "zero fraction is kept",
+			in:    time.Date(2023, 11, 14, 15, 49, 0, 0, time.UTC),
+			exp:   "2023-11-14T15:49:00.000Z",
+		},
+		{
+			title: "milliseconds are padded",
+			in:    time.Date(2023, 11, 14, 15, 49, 0, 20000000, time.UTC),
+			exp:   "2023-11-14T15:49:00.020Z",
+		},
+		{
+			title: "sub-millisecond precision is truncated",
+			in:    time.Date(2023, 11, 14, 15, 49, 0, 123987654, time.UTC),
+			exp:   "2023-11-14T15:49:00.123Z",
+		},
+		{
+			title: "zone offset is kept",
+			in:    time.Date(2023, 11, 14, 15, 49, 0, 0, time.FixedZone("", 3600)),
+			exp:   "2023-11-14T15:49:00.000+01:00",
+		},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			t.Parallel()
+
+			b, err := json.Marshal(Alert{StartsAt: tc.in})
+			require.NoError(t, err)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(b, &got))
+			require.Equal(t, tc.exp, got["startsAt"])
+		})
+	}
+}
+
+func TestAlertMarshalJSONKeepsAllFields(t *testing.T) {
+	t.Parallel()
+
+	b, err := json.Marshal(Alert{})
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(b, &got))
+
+	typ := reflect.TypeFor[Alert]()
+	require.Len(t, got, typ.NumField())
+	for f := range typ.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		require.Contains(t, got, name)
+	}
 }
