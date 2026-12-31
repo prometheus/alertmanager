@@ -897,6 +897,13 @@ func TestIntervener_Mutes(t *testing.T) {
 		intervals: eveningsAndWeekends,
 		now:       time.Date(2024, 1, 6, 10, 0, 0, 0, time.UTC),
 		mutedBy:   []string{"evenings", "weekends"},
+	}, {
+		name: "Name with two matching entries is listed once",
+		intervals: map[string][]TimeInterval{
+			"business": {{}, {}},
+		},
+		now:     time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC),
+		mutedBy: []string{"business"},
 	}}
 
 	for _, test := range tests {
