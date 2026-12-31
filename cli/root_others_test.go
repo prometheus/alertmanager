@@ -18,6 +18,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -91,6 +92,10 @@ func TestDefaultConfigFilesOthersWithXDGConfigHome(t *testing.T) {
 	}
 
 	expectedUser := filepath.Join(customConfigHome, "amtool", "config.yml")
+	if runtime.GOOS == "darwin" {
+		// os.UserConfigDir() on macOS ignores XDG_CONFIG_HOME and returns $HOME/Library/Application Support.
+		expectedUser = filepath.Join(home, "Library", "Application Support", "amtool", "config.yml")
+	}
 	if files[0] != expectedUser {
 		t.Errorf("expected user config path %q, got %q", expectedUser, files[0])
 	}
