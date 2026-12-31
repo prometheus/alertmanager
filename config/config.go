@@ -32,6 +32,7 @@ import (
 	"github.com/prometheus/alertmanager/matcher/compat"
 	"github.com/prometheus/alertmanager/notify/discord"
 	"github.com/prometheus/alertmanager/notify/email"
+	"github.com/prometheus/alertmanager/notify/farazsms"
 	"github.com/prometheus/alertmanager/notify/incidentio"
 	"github.com/prometheus/alertmanager/notify/jira"
 	"github.com/prometheus/alertmanager/notify/mattermost"
@@ -111,6 +112,9 @@ func resolveFilepaths(baseDir string, cfg *Config) {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
 		for _, cfg := range receiver.PagerdutyConfigs {
+			cfg.HTTPConfig.SetDirectory(baseDir)
+		}
+		for _, cfg := range receiver.FarazSMSConfigs {
 			cfg.HTTPConfig.SetDirectory(baseDir)
 		}
 		for _, cfg := range receiver.PushoverConfigs {
@@ -391,6 +395,12 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 			if err := slack.ValidatePostUpdatesToThreadAPIURL(sc.PostUpdatesToThread, sc.APIURL, sc.APIURLFile); err != nil {
 				return err
 			}
+		}
+		for _, fsc := range rcv.FarazSMSConfigs {
+			if fsc == nil {
+				return errors.New("missing farazsms config")
+			}
+			fsc.HTTPConfig = cmp.Or(fsc.HTTPConfig, c.Global.HTTPConfig)
 		}
 		for _, poc := range rcv.PushoverConfigs {
 			if poc == nil {
@@ -885,6 +895,7 @@ type Receiver struct {
 
 	DiscordConfigs    []*discord.DiscordConfig       `yaml:"discord_configs,omitempty" json:"discord_configs,omitempty"`
 	EmailConfigs      []*email.EmailConfig           `yaml:"email_configs,omitempty" json:"email_configs,omitempty"`
+	FarazSMSConfigs   []*farazsms.FarazSMSConfig     `yaml:"farazsms_configs,omitempty" json:"farazsms_configs,omitempty"`
 	IncidentioConfigs []*incidentio.IncidentioConfig `yaml:"incidentio_configs,omitempty" json:"incidentio_configs,omitempty"`
 	PagerdutyConfigs  []*pagerduty.PagerdutyConfig   `yaml:"pagerduty_configs,omitempty" json:"pagerduty_configs,omitempty"`
 	SlackConfigs      []*slack.SlackConfig           `yaml:"slack_configs,omitempty" json:"slack_configs,omitempty"`
