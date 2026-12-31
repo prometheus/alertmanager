@@ -102,8 +102,9 @@ func TestEventTypeName(t *testing.T) {
 
 func TestConstructorsHandleNilMatchers(t *testing.T) {
 	require.NotPanics(t, func() {
-		group := NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", "")
+		group := NewAlertGroup("", nil, "", "", []labels.Matchers{{nil}}, "", "")
 		require.Empty(t, group.message.Matchers)
+		require.Empty(t, group.message.MatcherSets)
 		event := NewSilenceCreatedEvent(&silencepb.Silence{
 			Matchers:            []*silencepb.Matcher{nil},
 			MatcherSets:         []*silencepb.MatcherSet{nil, {Matchers: []*silencepb.Matcher{nil}}},
@@ -186,7 +187,7 @@ func BenchmarkSilenceMatcherToEvents(b *testing.B) {
 }
 
 func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
-	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
+	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", []labels.Matchers{{nil}}, "", ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
 	data, err := event.MarshalJSON()
 	require.NoError(t, err)
 
@@ -194,6 +195,7 @@ func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &decoded))
 	groupInfo := decoded["data"].(map[string]any)["alertGrouped"].(map[string]any)["groupInfo"].(map[string]any)
 	require.NotContains(t, groupInfo, "matchers")
+	require.NotContains(t, groupInfo, "matcherSets")
 }
 
 func TestEventConstructors(t *testing.T) {
@@ -219,7 +221,22 @@ func TestEventConstructors(t *testing.T) {
 }
 
 func TestNewAlertGroupAggregation(t *testing.T) {
-	group := NewAlertGroup("key", nil, "id", "receiver", nil, "uuid", "aggregation-1")
-	require.Equal(t, "aggregation-1", group.message.GetAggregation())
-	require.Equal(t, "uuid", group.message.GetGroupUuid())
+	api, err := labels.NewMatcher(labels.MatchEqual, "service", "api")
+	require.NoError(t, err)
+	db, err := labels.NewMatcher(labels.MatchEqual, "service", "db")
+	require.NoError(t, err)
+
+	single := NewAlertGroup("key", nil, "id", "receiver", []labels.Matchers{{api}}, "uuid", "aggregation-1")
+	require.Equal(t, "aggregation-1", single.message.GetAggregation())
+	require.Equal(t, "uuid", single.message.GetGroupUuid())
+	require.Len(t, single.message.GetMatchers(), 1)
+	require.Equal(t, `service="api"`, single.message.GetMatchers()[0].GetRendered())
+	require.Len(t, single.message.GetMatcherSets(), 1)
+	require.Equal(t, single.message.GetMatchers(), single.message.GetMatcherSets()[0].GetMatchers())
+
+	multi := NewAlertGroup("key", nil, "id", "receiver", []labels.Matchers{{api}, {db}}, "uuid", "pages")
+	require.Empty(t, multi.message.GetMatchers())
+	require.Len(t, multi.message.GetMatcherSets(), 2)
+	require.Equal(t, `service="api"`, multi.message.GetMatcherSets()[0].GetMatchers()[0].GetRendered())
+	require.Equal(t, `service="db"`, multi.message.GetMatcherSets()[1].GetMatchers()[0].GetRendered())
 }

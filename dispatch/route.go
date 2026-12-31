@@ -270,20 +270,12 @@ func (r *Route) Walk(visit func(*Route)) {
 // the routes with the same key, receiver and group_by. Together with the group
 // labels, its ID identifies an aggregation group.
 type Aggregation struct {
-	ID       string   // Name, or hash of Key, Receiver and group_by
-	Name     string   // configured name, empty for a derived aggregation
-	Key      string   // Name, or route key shared by Routes; prefix of group keys
-	Receiver string   // receiver shared by Routes
-	Routes   []*Route `json:"-"` // routes feeding the aggregation, in Walk order
-}
-
-// matchers returns the matchers of a derived aggregation; a named aggregation
-// may have routes with different matchers, so it has none.
-func (a *Aggregation) matchers() labels.Matchers {
-	if a.Name != "" || len(a.Routes) == 0 {
-		return nil
-	}
-	return a.Routes[0].Matchers
+	ID          string            // Name, or hash of Key, Receiver and group_by
+	Name        string            // configured name, empty for a derived aggregation
+	Key         string            // Name, or route key shared by Routes; prefix of group keys
+	Receiver    string            // receiver shared by Routes
+	MatcherSets []labels.Matchers // distinct non-empty matcher sets of Routes, in Walk order
+	Routes      []*Route          `json:"-"` // routes feeding the aggregation, in Walk order
 }
 
 // Aggregations returns the aggregations of the routing tree, in Walk order of
@@ -344,6 +336,13 @@ func assignAggregations(root *Route) {
 			root.aggregations = append(root.aggregations, agg)
 		}
 		agg.Routes = append(agg.Routes, r)
+		if len(r.Matchers) > 0 && !slices.ContainsFunc(agg.MatcherSets, func(m labels.Matchers) bool {
+			return slices.EqualFunc(m, r.Matchers, func(x, y *labels.Matcher) bool {
+				return x.Type == y.Type && x.Name == y.Name && x.Value == y.Value
+			})
+		}) {
+			agg.MatcherSets = append(agg.MatcherSets, r.Matchers)
+		}
 		r.Aggregation = agg
 	})
 }

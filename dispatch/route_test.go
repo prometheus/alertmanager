@@ -25,6 +25,7 @@ import (
 	"go.yaml.in/yaml/v2"
 
 	"github.com/prometheus/alertmanager/config"
+	"github.com/prometheus/alertmanager/pkg/labels"
 )
 
 func TestRouteMatch(t *testing.T) {
@@ -1140,10 +1141,10 @@ routes:
 - matchers: [team=b]
   receiver: 'team-b'
   routes:
-  - matchers: [env=prod]
-  - matchers: [env=prod]
+  - matchers: [env=~"prod.*"]
+  - matchers: [env=~"prod.*"]
     group_wait: 1m
-  - matchers: [env=prod]
+  - matchers: [env=~"prod.*"]
     group_by: [alertname, env]
 - matchers: [team=c]
   receiver: 'team-b'
@@ -1171,13 +1172,14 @@ routes:
 	// Identical siblings share one aggregation.
 	require.Same(t, tree.Routes[0].Aggregation, tree.Routes[1].Aggregation)
 	require.Equal(t, []*Route{tree.Routes[0], tree.Routes[1]}, tree.Routes[0].Aggregation.Routes)
-	require.Equal(t, tree.Routes[0].Matchers, tree.Routes[0].Aggregation.matchers())
+	require.Equal(t, []labels.Matchers{tree.Routes[0].Matchers}, tree.Routes[0].Aggregation.MatcherSets)
 
 	// Siblings with the same key, receiver and group_by but different timings
 	// share the aggregation.
 	b := tree.Routes[2]
 	require.Equal(t, b.Routes[0].Key(), b.Routes[1].Key())
 	require.Same(t, b.Routes[0].Aggregation, b.Routes[1].Aggregation)
+	require.Equal(t, []labels.Matchers{b.Routes[0].Matchers}, b.Routes[0].Aggregation.MatcherSets)
 
 	// A different group_by makes a different aggregation.
 	require.NotSame(t, b.Routes[0].Aggregation, b.Routes[2].Aggregation)
@@ -1359,7 +1361,7 @@ route:
 	require.Equal(t, "pages", agg.Name)
 	require.Equal(t, "pages", agg.Key)
 	require.Equal(t, []*Route{a, b}, agg.Routes)
-	require.Nil(t, agg.matchers())
+	require.Equal(t, []labels.Matchers{a.Matchers, b.Matchers}, agg.MatcherSets)
 
 	// The options come from the aggregation, not from the parent route.
 	require.Equal(t, "pages", a.RouteOpts.Receiver)
@@ -1391,7 +1393,7 @@ route:
 	require.Equal(t, "team-d", dRoute.Aggregation.ID)
 	require.Equal(t, "team-d", dRoute.Aggregation.Name)
 	require.Equal(t, "team-d", dRoute.Aggregation.Key)
-	require.Nil(t, dRoute.Aggregation.matchers())
+	require.Equal(t, []labels.Matchers{dRoute.Matchers}, dRoute.Aggregation.MatcherSets)
 	require.Equal(t, "default", dRoute.RouteOpts.Receiver)
 	require.Equal(t, map[model.LabelName]struct{}{"service": {}}, dRoute.RouteOpts.GroupBy)
 	require.Equal(t, 5*time.Second, dRoute.RouteOpts.GroupWait)

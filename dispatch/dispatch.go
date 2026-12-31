@@ -36,7 +36,6 @@ import (
 	"github.com/prometheus/alertmanager/labelset"
 	"github.com/prometheus/alertmanager/marker"
 	"github.com/prometheus/alertmanager/notify"
-	"github.com/prometheus/alertmanager/pkg/labels"
 	"github.com/prometheus/alertmanager/provider"
 	"github.com/prometheus/alertmanager/store"
 	"github.com/prometheus/alertmanager/template"
@@ -104,8 +103,6 @@ type slot struct {
 	opts RouteOpts
 	// groupByNames are the keys of opts.GroupBy, sorted.
 	groupByNames []model.LabelName
-	// matchers are the matchers of a derived aggregation, nil for a named one.
-	matchers labels.Matchers
 	// routes are the routes feeding the slot, in Walk order.
 	routes []*Route
 
@@ -127,7 +124,6 @@ func newSlot(r *Route) *slot {
 		aggregation:  r.Aggregation,
 		opts:         r.RouteOpts,
 		groupByNames: slices.Sorted(maps.Keys(r.RouteOpts.GroupBy)),
-		matchers:     r.Aggregation.matchers(),
 		routes:       []*Route{r},
 	}
 }
@@ -686,7 +682,6 @@ type aggrGroup struct {
 	opts        *RouteOpts
 	logger      *slog.Logger
 	groupKey    string
-	matchers    labels.Matchers
 
 	alerts   *store.Alerts
 	marker   marker.AlertMarker
@@ -748,7 +743,6 @@ func newAggrGroup(
 		labels:      labels,
 		aggregation: s.aggregation,
 		groupKey:    fmt.Sprintf("%s:%s", s.aggregation.Key, labels),
-		matchers:    s.matchers,
 		opts:        &s.opts,
 		timeout:     to,
 		alerts:      store.NewAlerts(),
@@ -1113,7 +1107,7 @@ func (ag *aggrGroup) alertGroupInfo() eventrecorder.AlertGroup {
 		id = u.String()
 	}
 	info := eventrecorder.NewAlertGroup(
-		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, ag.matchers, id, ag.aggregation.ID,
+		ag.GroupKey(), ag.labels.LabelSet, notify.Key(ag.GroupKey()).Hash(), ag.opts.Receiver, ag.aggregation.MatcherSets, id, ag.aggregation.ID,
 	)
 	if ag.groupInfo.CompareAndSwap(nil, &info) {
 		return info
