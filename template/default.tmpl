@@ -88,6 +88,8 @@ Alerts Resolved:
 {{ define "victorops.default.entity_display_name" }}{{ template "__subject" . }}{{ end }}
 {{ define "victorops.default.monitoring_tool" }}{{ template "__alertmanager" . }}{{ end }}
 
+{{ define "farazsms.default.message" }}{{ template "__subject" . }}{{ end }}
+
 {{ define "pushover.default.title" }}{{ template "__subject" . }}{{ end }}
 {{ define "pushover.default.message" }}{{ .CommonAnnotations.SortedPairs.Values | join " " }}
 {{ if gt (len .Alerts.Firing) 0 }}
