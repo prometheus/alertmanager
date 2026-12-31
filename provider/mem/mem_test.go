@@ -1033,6 +1033,123 @@ func TestIngestQueueMaxBatchWaitCoalescesTwoSignals(t *testing.T) {
 	})
 }
 
+func TestIngestQueueBatchWaitChecksWholeNextGroup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cb := &armedBarrierCallback{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		cb.armed.Store(true)
+		reg := prometheus.NewRegistry()
+		alerts, err := NewAlerts(
+			t.Context(),
+			time.Hour,
+			0,
+			cb,
+			promslog.NewNopLogger(),
+			eventrecorder.NopRecorder(),
+			reg,
+			nil,
+			WithIngestQueueCapacity(32),
+			WithMaxIngestBatchSize(16),
+			WithMaxIngestBatchWait(10*time.Millisecond),
+		)
+		require.NoError(t, err)
+		defer alerts.Close()
+
+		now := time.Now()
+		mkAlert := func(i int) *alert.Alert {
+			return alert.New(model.Alert{
+				Labels:   model.LabelSet{"alertname": "WholeGroupLimit", "id": model.LabelValue(strconv.Itoa(i))},
+				StartsAt: now,
+				EndsAt:   now.Add(time.Hour),
+			}, now, false)
+		}
+
+		// Hold putDirect so the first queued alert stays in pending as sig1.
+		done1 := make(chan error, 1)
+		go func() {
+			done1 <- alerts.Put(context.Background(), mkAlert(0))
+		}()
+		<-cb.entered
+
+		done2 := make(chan error, 1)
+		go func() {
+			done2 <- alerts.Put(context.Background(), mkAlert(1))
+		}()
+		synctest.Wait()
+
+		cb.armed.Store(false)
+		close(cb.release)
+		require.NoError(t, <-done1)
+
+		// Wait until ingestLoop has popped sig1 (1 alert) and is waiting on batchTimer.
+		synctest.Wait()
+		alerts.queueMu.Lock()
+		require.Empty(t, alerts.pending)
+		require.Nil(t, alerts.pendingSignal)
+		alerts.queueMu.Unlock()
+
+		// Queue 16 singleton requests sharing one completion group (sig2).
+		// Together with sig1 (1 alert), merging would produce a 17-alert batch.
+		const groupSize = 16
+		groupDone := make([]chan error, groupSize)
+		for i := range groupSize {
+			ch := make(chan error, 1)
+			groupDone[i] = ch
+			go func(idx int) {
+				ch <- alerts.Put(context.Background(), mkAlert(idx+2))
+			}(i)
+		}
+		synctest.Wait()
+
+		alerts.queueMu.Lock()
+		require.Len(t, alerts.pending, groupSize)
+		sig2 := alerts.pending[0].batch
+		for i := range alerts.pending {
+			require.Same(t, sig2, alerts.pending[i].batch)
+		}
+		alerts.queueMu.Unlock()
+
+		require.NoError(t, <-done2)
+		for _, ch := range groupDone {
+			require.NoError(t, <-ch)
+		}
+		require.Equal(t, groupSize+2, alerts.alerts.Len())
+
+		mfs, err := reg.Gather()
+		require.NoError(t, err)
+		var (
+			batchCount uint64
+			batchSum   float64
+			bucket1    uint64
+			bucket16   uint64
+		)
+		for _, mf := range mfs {
+			if mf.GetName() != "alertmanager_alerts_ingest_batch_size" {
+				continue
+			}
+			h := mf.GetMetric()[0].GetHistogram()
+			batchCount = h.GetSampleCount()
+			batchSum = h.GetSampleSum()
+			for _, b := range h.GetBucket() {
+				switch b.GetUpperBound() {
+				case 1:
+					bucket1 = b.GetCumulativeCount()
+				case 16:
+					bucket16 = b.GetCumulativeCount()
+				}
+			}
+		}
+		// Expect 3 separate batches: direct (1), sig1 (1), and sig2 (16).
+		require.Equal(t, uint64(3), batchCount)
+		require.Equal(t, float64(groupSize+2), batchSum)
+		require.Equal(t, uint64(2), bucket1)
+		require.Equal(t, uint64(3), bucket16)
+	})
+}
+
 type armedBarrierCallback struct {
 	armed   atomic.Bool
 	matchFP model.Fingerprint

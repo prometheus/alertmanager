@@ -667,7 +667,7 @@ func (a *Alerts) popIngestBatch(ctx context.Context, batch []ingestRequest, batc
 
 	var sig2 *ingestBatchSignal
 	a.queueMu.Lock()
-	if len(a.pending) > 0 && len(a.pending[0].alerts)+totalAlerts <= a.maxIngestBatchSize {
+	if len(a.pending) > 0 && a.nextGroupAlertCountLocked()+totalAlerts <= a.maxIngestBatchSize {
 		var extraSig *ingestBatchSignal
 		batch, extraSig, _ = a.takePendingWithLimitLocked(batch)
 		if extraSig != sig1 {
@@ -680,6 +680,18 @@ func (a *Alerts) popIngestBatch(ctx context.Context, batch []ingestRequest, batc
 	}
 	a.queueMu.Unlock()
 	return batch, sig1, sig2, true
+}
+
+func (a *Alerts) nextGroupAlertCountLocked() int {
+	sig := a.pending[0].batch
+	total := 0
+	for i := range a.pending {
+		if a.pending[i].batch != sig {
+			break
+		}
+		total += len(a.pending[i].alerts)
+	}
+	return total
 }
 
 func (a *Alerts) takePendingWithLimitLocked(batch []ingestRequest) ([]ingestRequest, *ingestBatchSignal, int) {
