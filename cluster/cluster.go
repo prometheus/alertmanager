@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hashicorp/go-multierror"
 	"github.com/hashicorp/memberlist"
 	"github.com/oklog/ulid/v2"
 	"github.com/prometheus/client_golang/prometheus"
@@ -266,7 +267,7 @@ func (p *Peer) Join(
 	reconnectInterval time.Duration,
 	reconnectTimeout time.Duration,
 ) error {
-	n, err := p.mlist.Join(p.resolvedPeers)
+	n, err := p.joinPeers(p.resolvedPeers)
 	if err != nil {
 		p.logger.Warn("failed to join cluster", "err", err)
 		if reconnectInterval != 0 {
@@ -294,6 +295,43 @@ func (p *Peer) Join(
 	)
 
 	return err
+}
+
+// joinPeers contacts each address in its own goroutine and waits for all of
+// them, so that unreachable addresses time out concurrently. A single
+// memberlist.Join call contacts its addresses one after another, and every
+// unreachable address delays it by up to the TCP timeout. The result means
+// the same as the one of memberlist.Join: the number of successful joins, and
+// an error only if no join succeeded.
+func (p *Peer) joinPeers(addrs []string) (int, error) {
+	type result struct {
+		n   int
+		err error
+	}
+	results := make([]result, len(addrs))
+	var wg sync.WaitGroup
+	for i, addr := range addrs {
+		wg.Go(func() {
+			n, err := p.mlist.Join([]string{addr})
+			results[i] = result{n: n, err: err}
+		})
+	}
+	wg.Wait()
+
+	var (
+		n    int
+		errs error
+	)
+	for _, r := range results {
+		n += r.n
+		if r.err != nil {
+			errs = multierror.Append(errs, r.err)
+		}
+	}
+	if n > 0 {
+		return n, nil
+	}
+	return 0, errs
 }
 
 // All peers are initially added to the failed list. They will be removed from
