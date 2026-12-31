@@ -25,13 +25,14 @@ Top‑level packages worth knowing:
 - `config/` — YAML config parsing, validation, secrets, coordinator.
 - `dispatch/` — routing tree, alert grouping, dispatcher loop.
 - `inhibit/` — inhibition rule engine.
-- `mute/`, `silence/`, `timeinterval/` — muting, silences (with nflog), time‑based mutes.
+- `silence/`, `timeinterval/` - silences and time-based mutes (muting interfaces live in `notify/mute.go`).
 - `nflog/` — notification log (persisted dedup state).
 - `notify/` — notification pipeline plus one subpackage per integration (`slack`, `pagerduty`, `email`, `webhook`, `discord`, `jira`, `msteams`, `msteamsv2`, `opsgenie`, `pushover`, `rocketchat`, `sns`, `telegram`, `victorops`, `webex`, `wechat`, `mattermost`, `incidentio`).
 - `template/` — notification templating (Go templates + default email template). `template/email.tmpl` is generated from `template/email.html`.
 - `provider/mem/` — in‑memory alert provider (the only provider).
 - `store/` — alert/silence store helpers.
-- `types/` — core domain types (`Alert`, `Silence`, `Matcher`, ...).
+- `alert/` - core alert domain types (`alert.Alert`, `alert.New`, `AlertStatus`, validation, notification hashing). Use `alrt` for local alert variables to avoid shadowing package `alert`.
+- `labelset/`, `marker/` - fingerprinted `LabelSet` and per-group alert status markers (`AlertMarker`).
 - `matcher/` — label matcher parsing (used by routes, silences, inhibitions).
 - `featurecontrol/` — feature flags wired through `--enable-feature`.
 - `limit/`, `httpserver/`, `tracing/` — server plumbing.
@@ -115,23 +116,23 @@ Do not hand‑edit generated files under `api/v2/models`, `api/v2/restapi`, `api
 ## When adding or modifying a notifier
 
 - Each integration lives in its own package under `notify/<name>/`.
-- Add config in `notify/<name>/config.go` (struct, validation, defaults) and wire it into `config/config.go` receivers.
-- Register the notifier in `cmd/alertmanager/main.go` where receivers are built.
+- Add config in `notify/<name>/config.go` (struct, standalone `Validate() error` implementing `config/common.Validator`, defaults) and wire it into `config/config.go` receivers.
+- Register the notifier in `config/receiver/receiver.go` (`BuildReceiverIntegrations`, called by `app/reloader.go` on config load and reload) and add it to the integration list in `notify/metrics.go`.
 - Add unit tests in the notifier package; reuse helpers from `notify/test/`.
 - Update `template/default.tmpl` only if you are introducing new default templates.
 
 ## When touching configuration
 
-- `config/config.go` owns top‑level YAML parsing; field changes typically need:
+- `config/config.go` owns top-level YAML parsing and global-default resolution, while per-notifier config types live in `notify/<name>/config.go`. Field changes typically need:
   - Struct + `yaml` tags.
-  - `UnmarshalYAML` validation.
-  - Defaults in `DefaultGlobalConfig` / receiver defaults.
-  - Tests in `config/config_test.go`, possibly `testdata/` fixtures.
+  - Per-notifier validation in a standalone `Validate() error` method (`config/common.Validator`) called from `UnmarshalYAML` (checks that depend on merged global defaults run after global resolution in `config/config.go`).
+  - Defaults in `DefaultGlobalConfig` / per-notifier defaults (`notify/<name>/config.go`).
+  - Tests in `config/config_test.go` (and the notifier's `*_test.go`), plus `config/testdata/` fixtures where appropriate.
 - Validate behaviour with `make fuzz-config` for parser changes.
 
 ## CI expectations
 
-GitHub Actions and CircleCI run build, tests, and `golangci-lint`. Before pushing:
+GitHub Actions runs build, tests, and `golangci-lint`. Before pushing:
 
 ```
 make common-format
