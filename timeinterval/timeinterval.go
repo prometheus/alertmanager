@@ -454,8 +454,12 @@ func (tz Location) MarshalYAML() (any, error) {
 }
 
 // MarshalJSON implements the json.Marshaler interface for Location.
-func (tz Location) MarshalJSON() (out []byte, err error) {
-	return json.Marshal(tz.String())
+func (tz Location) MarshalJSON() ([]byte, error) {
+	b, err := tz.MarshalText()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(string(b))
 }
 
 // MarshalText implements the encoding.TextMarshaler interface for InclusiveRange.
