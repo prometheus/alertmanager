@@ -897,6 +897,14 @@ func TestIntervener_Mutes(t *testing.T) {
 		intervals: eveningsAndWeekends,
 		now:       time.Date(2024, 1, 6, 10, 0, 0, 0, time.UTC),
 		mutedBy:   []string{"evenings", "weekends"},
+	}, {
+		name: "Should report an interval once when multiple entries match",
+		intervals: map[string][]TimeInterval{
+			"always":   {{}, {}},
+			"weekends": eveningsAndWeekends["weekends"],
+		},
+		now:     time.Date(2024, 1, 6, 10, 0, 0, 0, sydney),
+		mutedBy: []string{"always", "weekends"},
 	}}
 
 	for _, test := range tests {
