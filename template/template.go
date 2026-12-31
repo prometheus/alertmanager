@@ -236,18 +236,22 @@ func (t *Template) ExecuteTextString(text string, data any) (string, error) {
 	return t.execText(text, data, newRouteLabelResolver(data, t.execText))
 }
 
-func (t *Template) execText(text string, data any, r *routeLabelResolver) (string, error) {
+// ParseText parses text on a copy of t the way ExecuteTextString does.
+func (t *Template) ParseText(text string) (*tmpltext.Template, error) {
 	tmpl, err := t.text.Clone()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	return tmpl.New("").Option("missingkey=zero").Parse(text)
+}
 
-	funcs := tmpltext.FuncMap{"routeLabels": r.resolve}
-
-	tmpl, err = tmpl.New("").Option("missingkey=zero").Funcs(funcs).Parse(text)
+func (t *Template) execText(text string, data any, r *routeLabelResolver) (string, error) {
+	tmpl, err := t.ParseText(text)
 	if err != nil {
 		return "", err
 	}
+	// Execution looks functions up by name, so this replaces the parse-time placeholder.
+	tmpl.Funcs(tmpltext.FuncMap{"routeLabels": r.resolve})
 	var buf bytes.Buffer
 	err = tmpl.Execute(&buf, data)
 	return buf.String(), err
@@ -523,12 +527,22 @@ type Data struct {
 	Status   string `json:"status"`
 	Alerts   Alerts `json:"alerts"`
 
+	// GroupKey is the grouping key of the alert group, matching the webhook
+	// payload field of the same name.
+	GroupKey string `json:"groupKey"`
+
 	NotificationReason string `json:"notification_reason"`
 
 	GroupLabels       KV `json:"groupLabels"`
 	CommonLabels      KV `json:"commonLabels"`
 	CommonAnnotations KV `json:"commonAnnotations"`
 	RouteLabels       KV `json:"routeLabels"`
+
+	// Aggregation identifies the aggregation the group belongs to. With
+	// GroupLabels, it identifies the group, unless routes with the same
+	// matchers and receiver differ only in their timings, time intervals or
+	// labels.
+	Aggregation string `json:"aggregation"`
 
 	ExternalURL string `json:"externalURL"`
 

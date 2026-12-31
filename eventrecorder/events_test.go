@@ -102,7 +102,7 @@ func TestEventTypeName(t *testing.T) {
 
 func TestConstructorsHandleNilMatchers(t *testing.T) {
 	require.NotPanics(t, func() {
-		group := NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "")
+		group := NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", "")
 		require.Empty(t, group.message.Matchers)
 		event := NewSilenceCreatedEvent(&silencepb.Silence{
 			Matchers:            []*silencepb.Matcher{nil},
@@ -186,7 +186,7 @@ func BenchmarkSilenceMatcherToEvents(b *testing.B) {
 }
 
 func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
-	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", labels.Matchers{nil}, ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
+	event := NewAlertGroupedEvent(NewAlertGroup("", nil, "", "", labels.Matchers{nil}, "", ""), NewGroupedAlertReference(1)).withMetadata(nil, "", 0)
 	data, err := event.MarshalJSON()
 	require.NoError(t, err)
 
@@ -197,7 +197,7 @@ func TestNilMatchersAreAbsentFromJSON(t *testing.T) {
 }
 
 func TestEventConstructors(t *testing.T) {
-	group := NewAlertGroup("", nil, "", "", nil, "")
+	group := NewAlertGroup("", nil, "", "", nil, "", "")
 	grouped := NewGroupedAlertReference(1)
 	rule := NewInhibitRule("", nil, nil, nil)
 	constructed := []EventData{
@@ -216,4 +216,10 @@ func TestEventConstructors(t *testing.T) {
 	for _, event := range constructed {
 		require.NotNil(t, event.message.EventType)
 	}
+}
+
+func TestNewAlertGroupAggregation(t *testing.T) {
+	group := NewAlertGroup("key", nil, "id", "receiver", nil, "uuid", "aggregation-1")
+	require.Equal(t, "aggregation-1", group.message.GetAggregation())
+	require.Equal(t, "uuid", group.message.GetGroupUuid())
 }

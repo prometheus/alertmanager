@@ -35,6 +35,9 @@ import (
 // swagger:model alertGroup
 type AlertGroup struct {
 
+	// Identifier of the aggregation the group belongs to.
+	Aggregation string `json:"aggregation,omitempty"`
+
 	// alerts
 	// Required: true
 	Alerts []*GettableAlert `json:"alerts"`

@@ -98,17 +98,19 @@ func BenchmarkGetAlertGroupsHandlerTimeIntervals(b *testing.B) {
 			}
 			intervener := timeinterval.NewIntervener(intervals)
 			d := dispatch.NewDispatcher(alerts, dispatch.NewRoute(cfg.Route, nil), nil, intervener, nil, time.Hour, nil, logger, recorder, nil, nil)
-			go d.Run(now.Add(time.Hour))
-			d.WaitForLoading()
+			d.Start(now.Add(time.Hour))
 			defer d.Stop()
-			groups, _, err := d.Groups(ctx, func(*dispatch.Route) bool { return true }, func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true })
+			groups, _, err := d.Groups(func(*dispatch.Route) bool { return true }, func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true })
 			require.NoError(b, err)
 			require.Len(b, groups, tc.alerts)
 			silences, err := silence.New(silence.Options{Metrics: prometheus.NewRegistry()})
 			require.NoError(b, err)
 			silencer := silence.NewSilencer(silences, logger, recorder)
 			inhibitor := inhibit.NewInhibitor(nil, nil, logger, recorder)
-			api := API{uptime: now, logger: logger, alertGroups: d.Groups}
+			alertGroups := func(_ context.Context, routeFilter func(*dispatch.Route) bool, alertFilter dispatch.AlertFilter) (dispatch.AlertGroups, map[model.Fingerprint][]string, error) {
+				return d.Groups(routeFilter, alertFilter)
+			}
+			api := API{uptime: now, logger: logger, alertGroups: alertGroups}
 			api.Update(cfg, func(ctx context.Context, ls labelset.LabelSet) {
 				inhibitor.Mutes(ctx, ls)
 				silencer.Mutes(ctx, ls)

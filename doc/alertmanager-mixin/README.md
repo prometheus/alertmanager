@@ -12,13 +12,7 @@ multiple different Alertmanager clusters, instances from different clusters
 must have a different `job` label.
 
 The most basic use of the Alertmanager Mixin is to create a YAML file with the
-alerts from it. To do so, you need to have `jsonnetfmt` and `mixtool` installed. If you have a working Go development environment, it's
-easiest to run the following:
-
-```bash
-$ go get github.com/monitoring-mixins/mixtool/cmd/mixtool
-$ go get github.com/google/go-jsonnet/cmd/jsonnetfmt
-```
+alerts from it. To do so, you need a working Go development environment.
 
 Edit `config.libsonnet` to match your environment and then build
 `alertmanager_alerts.yaml` with the alerts by running:

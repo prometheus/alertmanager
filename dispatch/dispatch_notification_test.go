@@ -62,8 +62,7 @@ receivers:
 		alerts := newDispatcherTestAlerts(t)
 		pipeline, recorder := newTestNotificationPipeline(t)
 		dispatcher := newDispatcherForTest(t, alerts, NewRoute(conf.Route, nil), pipeline)
-		go dispatcher.Run(time.Now())
-		dispatcher.WaitForLoading()
+		dispatcher.Start(time.Now())
 		synctest.Wait()
 
 		time.Sleep(8 * time.Second)
@@ -120,7 +119,7 @@ func newDispatcherForTest(t *testing.T, alerts *mem.Alerts, route *Route, stage 
 
 func dispatcherTestGroups(t *testing.T, dispatcher *Dispatcher) AlertGroups {
 	t.Helper()
-	groups, _, err := dispatcher.Groups(context.Background(),
+	groups, _, err := dispatcher.Groups(
 		func(*Route) bool { return true },
 		func(*alert.Alert, time.Time) (alert.AlertStatus, bool) { return alert.AlertStatus{}, true },
 	)

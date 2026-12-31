@@ -451,6 +451,10 @@ func init() {
         "alerts"
       ],
       "properties": {
+        "aggregation": {
+          "description": "Identifier of the aggregation the group belongs to.",
+          "type": "string"
+        },
         "alerts": {
           "type": "array",
           "items": {
@@ -1381,6 +1385,10 @@ func init() {
         "alerts"
       ],
       "properties": {
+        "aggregation": {
+          "description": "Identifier of the aggregation the group belongs to.",
+          "type": "string"
+        },
         "alerts": {
           "type": "array",
           "items": {

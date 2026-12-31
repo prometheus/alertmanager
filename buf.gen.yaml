@@ -8,3 +8,7 @@ plugins:
     out: .
     opt:
       - module=github.com/prometheus/alertmanager
+inputs:
+  - directory: .
+    exclude_paths:
+      - proto/vendor/buf

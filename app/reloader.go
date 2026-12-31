@@ -81,8 +81,8 @@ type reloader struct {
 
 // groups returns the alert groups from the currently active dispatcher.
 // It is wired into the API as its GroupFunc.
-func (r *reloader) groups(ctx context.Context, routeFilter func(*dispatch.Route) bool, alertFilter dispatch.AlertFilter) (dispatch.AlertGroups, map[model.Fingerprint][]string, error) {
-	return r.dispatcher.Load().Groups(ctx, routeFilter, alertFilter)
+func (r *reloader) groups(_ context.Context, routeFilter func(*dispatch.Route) bool, alertFilter dispatch.AlertFilter) (dispatch.AlertGroups, map[model.Fingerprint][]string, error) {
+	return r.dispatcher.Load().Groups(routeFilter, alertFilter)
 }
 
 // reload rebuilds the config-scoped subgraph from conf and atomically
@@ -240,11 +240,8 @@ func (r *reloader) reload(conf *config.Config) error {
 	newInhibitor.WaitForLoading()
 	r.inhibitor.Store(newInhibitor)
 
-	// Next, start the dispatcher and wait for it to load before swapping
-	// the dispatcher pointer. This ensures that the API doesn't see the new
-	// dispatcher before it finishes populating the aggrGroups.
-	go newDispatcher.Run(r.startTime.Add(r.dispatchStartDelay))
-	newDispatcher.WaitForLoading()
+	// The API must not see the dispatcher before its initial alerts are routed.
+	newDispatcher.Start(r.startTime.Add(r.dispatchStartDelay))
 	r.dispatcher.Store(newDispatcher)
 
 	return nil

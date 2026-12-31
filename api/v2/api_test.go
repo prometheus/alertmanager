@@ -1134,10 +1134,11 @@ receivers:
 	require.NoError(t, err)
 
 	group := &dispatch.AlertGroup{
-		Labels:      model.LabelSet{"alertname": "Foo"},
-		RouteLabels: model.LabelSet{"team": "X"},
-		Receiver:    "team-X",
-		GroupKey:    "key",
+		Labels:        model.LabelSet{"alertname": "Foo"},
+		RouteLabels:   model.LabelSet{"team": "X"},
+		Receiver:      "team-X",
+		GroupKey:      "key",
+		AggregationID: "aggregation",
 	}
 
 	api := API{
@@ -1169,6 +1170,7 @@ receivers:
 	require.NoError(t, json.Unmarshal(body, &groups))
 	require.Len(t, groups, 1)
 	require.Equal(t, open_api_models.LabelSet{"team": "X"}, groups[0].RouteLabels)
+	require.Equal(t, "aggregation", groups[0].Aggregation)
 }
 
 // TestGetAlertGroupsHandlerPredictsStatusPerGroup checks that the handler

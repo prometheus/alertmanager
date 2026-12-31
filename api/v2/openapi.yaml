@@ -520,6 +520,9 @@ definitions:
         $ref: '#/definitions/labelSet'
       receiver:
         $ref: '#/definitions/receiverReference'
+      aggregation:
+        type: string
+        description: Identifier of the aggregation the group belongs to.
       alerts:
         type: array
         items:
