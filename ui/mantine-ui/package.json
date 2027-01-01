@@ -43,7 +43,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "jsdom": "^31.3.0",
     "postcss": "^8.5.33",
     "postcss-preset-mantine": "1.18.0",
@@ -51,7 +51,7 @@
     "prop-types": "^15.8.1",
     "rollup-plugin-license": "^3.7.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.6",
     "vite-plugin-compression2": "^2.5.4",
     "vitest": "^5.1.2"
   }
