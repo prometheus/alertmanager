@@ -739,10 +739,10 @@ func resolvePeers(ctx context.Context, peers []string, myAddress string, res *ne
 		}
 
 		retryCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
 
 		ips, err := res.LookupIPAddr(ctx, host)
 		if err != nil {
+			cancel()
 			// Assume direct address.
 			resolvedPeers = append(resolvedPeers, peer)
 			continue
@@ -774,9 +774,11 @@ func resolvePeers(ctx context.Context, peers []string, myAddress string, res *ne
 				return nil
 			})
 			if err != nil {
+				cancel()
 				return nil, err
 			}
 		}
+		cancel()
 
 		for _, ip := range ips {
 			resolvedPeers = append(resolvedPeers, net.JoinHostPort(ip.String(), port))
