@@ -23,6 +23,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,6 +291,72 @@ func TestWebhookDefaultPayload(t *testing.T) {
 	require.NotEmpty(t, capturedPayload)
 	require.JSONEq(t, buf.String(), string(capturedPayload))
 	require.Contains(t, string(capturedPayload), `"aggregation":"aggregation-1"`)
+}
+
+// TestWebhookReceiverNameWithRegexCharacters checks both sides of the receiver
+// name handling: the v4 payload carries the literal name, while the default
+// Alertmanager dashboard link still escapes it for the regex receiver filter.
+func TestWebhookReceiverNameWithRegexCharacters(t *testing.T) {
+	const receiver = "R&D + Ops [A]."
+
+	var capturedPayload []byte
+	mockTransport := roundTripFunc(func(req *http.Request) *http.Response {
+		var err error
+		capturedPayload, err = io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       http.NoBody,
+		}
+	})
+
+	u, err := url.Parse("http://localhost")
+	require.NoError(t, err)
+
+	conf := &WebhookConfig{
+		URL:        amcommoncfg.SecretTemplateURL(u.String()),
+		HTTPConfig: &commoncfg.HTTPClientConfig{},
+	}
+
+	alerts := []*alert.Alert{
+		alert.New(model.Alert{
+			Labels:       model.LabelSet{"alertname": "TestAlert"},
+			Annotations:  model.LabelSet{"summary": "Test summary"},
+			StartsAt:     time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+			EndsAt:       time.Date(2020, 1, 1, 1, 0, 0, 0, time.UTC),
+			GeneratorURL: "http://generator.url",
+		}, time.Time{}, false),
+	}
+	tmpl := test.CreateTmpl(t)
+	ctx := notify.WithGroupKey(context.Background(), "{}:{alertname=\"test1\"}")
+	ctx = notify.WithReceiverName(ctx, receiver)
+	data := notify.GetTemplateData(ctx, tmpl, alerts, promslog.NewNopLogger())
+	require.Equal(t, receiver, data.Receiver)
+
+	notifier, err := New(conf, tmpl, promslog.NewNopLogger())
+	require.NoError(t, err)
+	notifier.client.Transport = mockTransport
+	require.NoError(t, notifier.Notify(ctx, alerts...).Err())
+
+	var payload struct {
+		Receiver string `json:"receiver"`
+	}
+	require.NoError(t, json.Unmarshal(capturedPayload, &payload))
+	require.Equal(t, receiver, payload.Receiver)
+
+	link, err := tmpl.ExecuteTextString(`{{ template "__alertmanagerURL" . }}`, data)
+	require.NoError(t, err)
+	_, query, found := strings.Cut(link, "?")
+	require.True(t, found)
+	values, err := url.ParseQuery(query)
+	require.NoError(t, err)
+
+	filter, err := regexp.Compile("^(?:" + values.Get("receiver") + ")$")
+	require.NoError(t, err)
+	require.True(t, filter.MatchString(receiver))
+	require.False(t, filter.MatchString("R&D + Ops A"))
 }
 
 func TestWebhookCustomPayloadMap(t *testing.T) {

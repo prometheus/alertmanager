@@ -16,6 +16,8 @@ package template
 import (
 	tmplhtml "html/template"
 	"net/url"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	tmpltext "text/template"
@@ -149,9 +151,9 @@ func TestData(t *testing.T) {
 		exp *Data
 	}{
 		{
-			receiver: "webhook",
+			receiver: "team.a+b",
 			exp: &Data{
-				Receiver:           "webhook",
+				Receiver:           "team.a+b",
 				Status:             "resolved",
 				Alerts:             Alerts{},
 				NotificationReason: "first notification",
@@ -311,6 +313,32 @@ func TestData(t *testing.T) {
 	}
 }
 
+// The receiver name stays literal in the template data, while the default
+// Alertmanager link escapes it because the receiver filter is a regex.
+func TestReceiverNameWithRegexCharacters(t *testing.T) {
+	u, err := url.Parse("http://example.com")
+	require.NoError(t, err)
+	tmpl, err := FromGlobs([]string{})
+	require.NoError(t, err)
+	tmpl.ExternalURL = u
+
+	data := tmpl.Data("ops[1]", nil, nil, "")
+	require.Equal(t, "ops[1]", data.Receiver)
+
+	link, err := tmpl.ExecuteTextString(`{{ template "__alertmanagerURL" . }}`, data)
+	require.NoError(t, err)
+	_, query, found := strings.Cut(link, "?")
+	require.True(t, found)
+	values, err := url.ParseQuery(query)
+	require.NoError(t, err)
+
+	// The API anchors the receiver filter in the same way.
+	filter, err := regexp.Compile("^(?:" + values.Get("receiver") + ")$")
+	require.NoError(t, err)
+	require.True(t, filter.MatchString("ops[1]"))
+	require.False(t, filter.MatchString("ops1"))
+}
+
 func TestTemplateExpansion(t *testing.T) {
 	tmpl, err := FromGlobs([]string{})
 	require.NoError(t, err)
@@ -418,6 +446,12 @@ func TestTemplateExpansion(t *testing.T) {
 			title: "Template using reReplaceAll",
 			in:    `{{ reReplaceAll "ab" "AB" "abcdabcda"}}`,
 			exp:   "ABcdABcda",
+		},
+		{
+			title: "Alertmanager URL keeps receiver literal in regex filter",
+			in:    `{{ template "__alertmanagerURL" . }}`,
+			data:  Data{ExternalURL: "http://example.com", Receiver: "team.a+b"},
+			exp:   "http://example.com/#/alerts?receiver=team%5C.a%5C%2Bb",
 		},
 		{
 			title: "Template using urlUnescape",
