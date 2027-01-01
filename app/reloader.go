@@ -105,7 +105,7 @@ func (r *reloader) reload(conf *config.Config) error {
 	tmpl.ExternalURL = r.externalURL
 
 	// Build the routing tree and record which receivers are used.
-	routes := dispatch.NewRoute(conf.Route, nil)
+	routes := dispatch.NewRoute(conf.Route, conf.Aggregations)
 	activeReceivers := make(map[string]struct{})
 	routes.Walk(func(rt *dispatch.Route) {
 		activeReceivers[rt.RouteOpts.Receiver] = struct{}{}

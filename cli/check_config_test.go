@@ -39,7 +39,7 @@ func TestCheckConfig(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err := config.LoadFile("testdata/conf.routes-same-key.yml")
 	require.NoError(t, err)
-	warnings := dispatch.NewRoute(cfg.Route, nil).Warnings()
+	warnings := dispatch.NewRoute(cfg.Route, cfg.Aggregations).Warnings()
 	require.Len(t, warnings, 1)
 	require.Contains(t, warnings[0], "have the same matchers and receiver")
 }

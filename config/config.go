@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -212,6 +214,7 @@ func (ti *TimeInterval) UnmarshalYAML(unmarshal func(any) error) error {
 type Config struct {
 	Global       *GlobalConfig             `yaml:"global,omitempty" json:"global,omitempty"`
 	Route        *Route                    `yaml:"route,omitempty" json:"route,omitempty"`
+	Aggregations []Aggregation             `yaml:"aggregations,omitempty" json:"aggregations,omitempty"`
 	InhibitRules []amcommoncfg.InhibitRule `yaml:"inhibit_rules,omitempty" json:"inhibit_rules,omitempty"`
 	Receivers    []Receiver                `yaml:"receivers,omitempty" json:"receivers,omitempty"`
 	Templates    []string                  `yaml:"templates" json:"templates"`
@@ -596,30 +599,6 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		names[rcv.Name] = struct{}{}
 	}
 
-	// The root route must not have any matchers as it is the fallback node
-	// for all alerts.
-	if c.Route == nil {
-		return errors.New("no routes provided")
-	}
-	if len(c.Route.Receiver) == 0 {
-		return errors.New("root route must specify a default receiver")
-	}
-	if len(c.Route.Match) > 0 || len(c.Route.MatchRE) > 0 || len(c.Route.Matchers) > 0 {
-		return errors.New("root route must not have any matchers")
-	}
-	if len(c.Route.MuteTimeIntervals) > 0 {
-		return errors.New("root route must not have any mute time intervals")
-	}
-
-	if len(c.Route.ActiveTimeIntervals) > 0 {
-		return errors.New("root route must not have any active time intervals")
-	}
-
-	// Validate that all receivers used in the routing tree are defined.
-	if err := checkReceiver(c.Route, names); err != nil {
-		return err
-	}
-
 	tiNames := make(map[string]struct{})
 
 	// read mute time intervals until deprecated
@@ -637,7 +616,87 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		tiNames[mt.Name] = struct{}{}
 	}
 
+	aggregations := map[string]*Aggregation{}
+	for i := range c.Aggregations {
+		agg := &c.Aggregations[i]
+		if agg.Name == "" {
+			return errors.New("missing name in aggregation")
+		}
+		if _, ok := aggregations[agg.Name]; ok {
+			return fmt.Errorf("aggregation %q is not unique", agg.Name)
+		}
+		if _, ok := names[agg.Receiver]; !ok {
+			return fmt.Errorf("undefined receiver %q used in aggregation %q", agg.Receiver, agg.Name)
+		}
+		for _, name := range slices.Concat(agg.MuteTimeIntervals, agg.ActiveTimeIntervals) {
+			if _, ok := tiNames[name]; !ok {
+				return fmt.Errorf("undefined time interval %q used in aggregation %q", name, agg.Name)
+			}
+		}
+		aggregations[agg.Name] = agg
+	}
+
+	// The root route must not have any matchers as it is the fallback node
+	// for all alerts.
+	if c.Route == nil {
+		return errors.New("no routes provided")
+	}
+	rootAgg, rootHasAggregation := aggregations[c.Route.Aggregation]
+	if len(c.Route.Receiver) == 0 && !rootHasAggregation {
+		return errors.New("root route must specify a default receiver")
+	}
+	if len(c.Route.Match) > 0 || len(c.Route.MatchRE) > 0 || len(c.Route.Matchers) > 0 {
+		return errors.New("root route must not have any matchers")
+	}
+	rootMuteTimeIntervals, rootActiveTimeIntervals := c.Route.MuteTimeIntervals, c.Route.ActiveTimeIntervals
+	if rootHasAggregation {
+		rootMuteTimeIntervals, rootActiveTimeIntervals = rootAgg.MuteTimeIntervals, rootAgg.ActiveTimeIntervals
+	}
+	if len(rootMuteTimeIntervals) > 0 {
+		return errors.New("root route must not have any mute time intervals")
+	}
+
+	if len(rootActiveTimeIntervals) > 0 {
+		return errors.New("root route must not have any active time intervals")
+	}
+
+	// Validate that all receivers used in the routing tree are defined.
+	if err := checkReceiver(c.Route, names); err != nil {
+		return err
+	}
+
+	// Validate aggregations referenced in the routing tree.
+	if err := checkAggregation(c.Route, aggregations, map[string]struct{}{}); err != nil {
+		return err
+	}
+
 	return checkTimeInterval(c.Route, tiNames)
+}
+
+// checkAggregation validates the aggregations referenced in the routing tree:
+// routes referencing a configured aggregation must not set options inline, and
+// an implicit aggregation name (not in aggregations) may only be used on one
+// route.
+func checkAggregation(r *Route, aggregations map[string]*Aggregation, implicit map[string]struct{}) error {
+	for _, sr := range r.Routes {
+		if err := checkAggregation(sr, aggregations, implicit); err != nil {
+			return err
+		}
+	}
+	if r.Aggregation == "" {
+		return nil
+	}
+	if _, ok := aggregations[r.Aggregation]; ok {
+		if option := r.inlineOption(); option != "" {
+			return fmt.Errorf("route with aggregation %q must not set %s", r.Aggregation, option)
+		}
+		return nil
+	}
+	if _, ok := implicit[r.Aggregation]; ok {
+		return fmt.Errorf("undefined aggregation %q used in multiple routes", r.Aggregation)
+	}
+	implicit[r.Aggregation] = struct{}{}
+	return nil
 }
 
 // checkReceiver returns an error if a node in the routing tree
@@ -762,6 +821,10 @@ func (c *GlobalConfig) UnmarshalYAML(unmarshal func(any) error) error {
 type Route struct {
 	Receiver string `yaml:"receiver,omitempty" json:"receiver,omitempty"`
 
+	// Aggregation names the route's aggregation; if defined in top-level
+	// aggregations, it provides the route's grouping and notification options.
+	Aggregation string `yaml:"aggregation,omitempty" json:"aggregation,omitempty"`
+
 	GroupByStr []string          `yaml:"group_by,omitempty" json:"group_by,omitempty"`
 	GroupBy    []model.LabelName `yaml:"-" json:"-"`
 	GroupByAll bool              `yaml:"-" json:"-"`
@@ -831,48 +894,179 @@ func (r *Route) UnmarshalYAML(unmarshal func(any) error) error {
 		}
 	}
 
-	for k := range r.Labels {
-		if !compat.IsValidLabelName(k) {
-			return fmt.Errorf("invalid label name %q in route labels", k)
+	if err := checkLabelNames(r.Labels, "route labels"); err != nil {
+		return err
+	}
+
+	var err error
+	if r.GroupBy, r.GroupByAll, err = parseGroupBy(r.GroupByStr); err != nil {
+		return err
+	}
+
+	if err := checkIntervals(r.GroupInterval, r.RepeatInterval); err != nil {
+		return err
+	}
+
+	if r.Aggregation != "" {
+		if err := checkAggregationName(r.Aggregation); err != nil {
+			return err
 		}
 	}
 
-	for _, l := range r.GroupByStr {
+	return nil
+}
+
+// inlineOption returns the name of an option set on the route among those a
+// named aggregation provides, or the empty string if none is set.
+func (r *Route) inlineOption() string {
+	switch {
+	case r.Receiver != "":
+		return "receiver"
+	case r.GroupByStr != nil:
+		return "group_by"
+	case r.GroupWait != nil:
+		return "group_wait"
+	case r.GroupInterval != nil:
+		return "group_interval"
+	case r.RepeatInterval != nil:
+		return "repeat_interval"
+	case len(r.MuteTimeIntervals) > 0:
+		return "mute_time_intervals"
+	case len(r.ActiveTimeIntervals) > 0:
+		return "active_time_intervals"
+	case len(r.Labels) > 0:
+		return "labels"
+	}
+	return ""
+}
+
+// parseGroupBy parses a group_by list into label names, or into the wildcard
+// grouping by all labels. An empty, non-nil list means grouping by nothing.
+func parseGroupBy(groupByStr []string) ([]model.LabelName, bool, error) {
+	var (
+		groupBy    []model.LabelName
+		groupByAll bool
+	)
+	for _, l := range groupByStr {
 		if l == "..." {
-			r.GroupByAll = true
-		} else {
-			labelName := model.LabelName(l)
-			if !compat.IsValidLabelName(labelName) {
-				return fmt.Errorf("invalid label name %q in group_by list", l)
-			}
-			r.GroupBy = append(r.GroupBy, labelName)
+			groupByAll = true
+			continue
+		}
+		labelName := model.LabelName(l)
+		if !compat.IsValidLabelName(labelName) {
+			return nil, false, fmt.Errorf("invalid label name %q in group_by list", l)
+		}
+		groupBy = append(groupBy, labelName)
+	}
+
+	if groupByStr != nil && len(groupByStr) == 0 {
+		groupBy = make([]model.LabelName, 0)
+	}
+
+	if len(groupBy) > 0 && groupByAll {
+		return nil, false, errors.New("cannot have wildcard group_by (`...`) and other labels at the same time")
+	}
+
+	seen := map[model.LabelName]struct{}{}
+	for _, ln := range groupBy {
+		if _, ok := seen[ln]; ok {
+			return nil, false, fmt.Errorf("duplicated label %q in group_by", ln)
+		}
+		seen[ln] = struct{}{}
+	}
+	return groupBy, groupByAll, nil
+}
+
+// checkLabelNames returns an error if a label name is invalid; where names
+// the labels in the error.
+func checkLabelNames(labels model.LabelSet, where string) error {
+	for k := range labels {
+		if !compat.IsValidLabelName(k) {
+			return fmt.Errorf("invalid label name %q in %s", k, where)
 		}
 	}
+	return nil
+}
 
-	if r.GroupByStr != nil && len(r.GroupByStr) == 0 {
-		r.GroupBy = make([]model.LabelName, 0)
-	}
-
-	if len(r.GroupBy) > 0 && r.GroupByAll {
-		return errors.New("cannot have wildcard group_by (`...`) and other labels at the same time")
-	}
-
-	groupBy := map[model.LabelName]struct{}{}
-
-	for _, ln := range r.GroupBy {
-		if _, ok := groupBy[ln]; ok {
-			return fmt.Errorf("duplicated label %q in group_by", ln)
-		}
-		groupBy[ln] = struct{}{}
-	}
-
-	if r.GroupInterval != nil && time.Duration(*r.GroupInterval) == time.Duration(0) {
+// checkIntervals returns an error if a set interval is zero.
+func checkIntervals(groupInterval, repeatInterval *model.Duration) error {
+	if groupInterval != nil && time.Duration(*groupInterval) == time.Duration(0) {
 		return errors.New("group_interval cannot be zero")
 	}
-	if r.RepeatInterval != nil && time.Duration(*r.RepeatInterval) == time.Duration(0) {
+	if repeatInterval != nil && time.Duration(*repeatInterval) == time.Duration(0) {
 		return errors.New("repeat_interval cannot be zero")
 	}
+	return nil
+}
 
+// aggregationNameRE restricts aggregation names so that they never collide
+// with route keys, which contain "{".
+var aggregationNameRE = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+
+// derivedAggregationIDRE matches the 16-digit hexadecimal identifiers of
+// derived aggregations.
+var derivedAggregationIDRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+func checkAggregationName(name string) error {
+	if !aggregationNameRE.MatchString(name) {
+		return fmt.Errorf("invalid aggregation name %q: use letters, digits, '_', '.' and '-'", name)
+	}
+	if derivedAggregationIDRE.MatchString(name) {
+		return fmt.Errorf("invalid aggregation name %q: 16-digit hexadecimal names are reserved for derived aggregations", name)
+	}
+	return nil
+}
+
+// Aggregation is a named set of grouping and notification options that routes
+// can reference to share their alert groups.
+type Aggregation struct {
+	Name     string `yaml:"name" json:"name"`
+	Receiver string `yaml:"receiver" json:"receiver"`
+
+	GroupByStr []string          `yaml:"group_by" json:"group_by"`
+	GroupBy    []model.LabelName `yaml:"-" json:"-"`
+	GroupByAll bool              `yaml:"-" json:"-"`
+
+	GroupWait      *model.Duration `yaml:"group_wait,omitempty" json:"group_wait,omitempty"`
+	GroupInterval  *model.Duration `yaml:"group_interval,omitempty" json:"group_interval,omitempty"`
+	RepeatInterval *model.Duration `yaml:"repeat_interval,omitempty" json:"repeat_interval,omitempty"`
+
+	MuteTimeIntervals   []string `yaml:"mute_time_intervals,omitempty" json:"mute_time_intervals,omitempty"`
+	ActiveTimeIntervals []string `yaml:"active_time_intervals,omitempty" json:"active_time_intervals,omitempty"`
+
+	// Labels are attached to the alert groups of the aggregation, like the
+	// labels of a route.
+	Labels model.LabelSet `yaml:"labels,omitempty" json:"labels,omitempty"`
+}
+
+// UnmarshalYAML implements the yaml.Unmarshaler interface for Aggregation.
+func (a *Aggregation) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Aggregation
+	if err := unmarshal((*plain)(a)); err != nil {
+		return err
+	}
+	if a.Name == "" {
+		return errors.New("missing name in aggregation")
+	}
+	if err := checkAggregationName(a.Name); err != nil {
+		return err
+	}
+	if a.Receiver == "" {
+		return fmt.Errorf("missing receiver in aggregation %q", a.Name)
+	}
+	if a.GroupByStr == nil {
+		return fmt.Errorf("missing group_by in aggregation %q", a.Name)
+	}
+	var err error
+	if a.GroupBy, a.GroupByAll, err = parseGroupBy(a.GroupByStr); err != nil {
+		return fmt.Errorf("aggregation %q: %w", a.Name, err)
+	}
+	if err := checkLabelNames(a.Labels, "aggregation labels"); err != nil {
+		return fmt.Errorf("aggregation %q: %w", a.Name, err)
+	}
+	if err := checkIntervals(a.GroupInterval, a.RepeatInterval); err != nil {
+		return fmt.Errorf("aggregation %q: %w", a.Name, err)
+	}
 	return nil
 }
 

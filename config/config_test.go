@@ -649,6 +649,344 @@ receivers:
 	}
 }
 
+func TestAggregations(t *testing.T) {
+	t.Parallel()
+
+	const common = `
+receivers:
+- name: team-X
+- name: team-Y
+time_intervals:
+- name: weekends
+  time_intervals:
+  - weekdays: ['saturday', 'sunday']
+`
+	for _, tc := range []struct {
+		name string
+		in   string
+		err  string
+	}{
+		{
+			name: "routes sharing a fully specified aggregation",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+  mute_time_intervals: [weekends]
+  active_time_intervals: [weekends]
+  labels:
+    team: x
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    continue: true
+  - matchers: [b=2]
+    aggregation: pages
+    routes:
+    - matchers: [c=3]
+`,
+		},
+		{
+			name: "root route with an aggregation",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: []
+route:
+  aggregation: pages
+`,
+		},
+		{
+			name: "root route with an aggregation with mute time intervals",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: []
+  mute_time_intervals: [weekends]
+route:
+  aggregation: pages
+`,
+			err: "root route must not have any mute time intervals",
+		},
+		{
+			name: "missing name",
+			in: `
+aggregations:
+- receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: "missing name in aggregation",
+		},
+		{
+			name: "null aggregation",
+			in: `
+aggregations:
+- null
+route:
+  receiver: team-X
+`,
+			err: "missing name in aggregation",
+		},
+		{
+			name: "missing receiver",
+			in: `
+aggregations:
+- name: pages
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: `missing receiver in aggregation "pages"`,
+		},
+		{
+			name: "name that could be a route key",
+			in: `
+aggregations:
+- name: '{}/{}'
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: `invalid aggregation name "{}/{}"`,
+		},
+		{
+			name: "name that could be a derived aggregation ID",
+			in: `
+aggregations:
+- name: '0123456789abcdef'
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: `invalid aggregation name "0123456789abcdef": 16-digit hexadecimal names are reserved for derived aggregations`,
+		},
+		{
+			name: "undefined receiver",
+			in: `
+aggregations:
+- name: pages
+  receiver: nobody
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: `undefined receiver "nobody" used in aggregation "pages"`,
+		},
+		{
+			name: "missing group_by",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+route:
+  receiver: team-X
+`,
+			err: `missing group_by in aggregation "pages"`,
+		},
+		{
+			name: "wildcard group_by with labels",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: ['...', alertname]
+route:
+  receiver: team-X
+`,
+			err: "aggregation \"pages\": cannot have wildcard group_by (`...`) and other labels at the same time",
+		},
+		{
+			name: "zero group_interval",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+  group_interval: 0s
+route:
+  receiver: team-X
+`,
+			err: `aggregation "pages": group_interval cannot be zero`,
+		},
+		{
+			name: "duplicate name",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+- name: pages
+  receiver: team-X
+  group_by: [alertname]
+route:
+  receiver: team-X
+`,
+			err: `aggregation "pages" is not unique`,
+		},
+		{
+			name: "undefined time interval",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+  active_time_intervals: [weekdays]
+route:
+  receiver: team-X
+`,
+			err: `undefined time interval "weekdays" used in aggregation "pages"`,
+		},
+		{
+			name: "implicit aggregation on a single route",
+			in: `
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    receiver: team-Y
+    group_by: [alertname]
+    repeat_interval: 1h
+`,
+		},
+		{
+			name: "implicit aggregation on the root route without a receiver",
+			in: `
+route:
+  aggregation: pages
+`,
+			err: "root route must specify a default receiver",
+		},
+		{
+			name: "invalid aggregation name in a route",
+			in: `
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: '#bad'
+`,
+			err: `invalid aggregation name "#bad"`,
+		},
+		{
+			name: "reserved 16-digit hex aggregation name in a route",
+			in: `
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: 0123456789abcdef
+`,
+			err: `invalid aggregation name "0123456789abcdef": 16-digit hexadecimal names are reserved for derived aggregations`,
+		},
+		{
+			name: "undefined aggregation used in multiple routes",
+			in: `
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+  - matchers: [b=2]
+    aggregation: pages
+`,
+			err: `undefined aggregation "pages" used in multiple routes`,
+		},
+		{
+			name: "route with an aggregation and a receiver",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    receiver: team-Y
+`,
+			err: `route with aggregation "pages" must not set receiver`,
+		},
+		{
+			name: "route with an aggregation and group_by",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    group_by: []
+`,
+			err: `route with aggregation "pages" must not set group_by`,
+		},
+		{
+			name: "route with an aggregation and a timing",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    repeat_interval: 1h
+`,
+			err: `route with aggregation "pages" must not set repeat_interval`,
+		},
+		{
+			name: "route with an aggregation and labels",
+			in: `
+aggregations:
+- name: pages
+  receiver: team-Y
+  group_by: [alertname]
+route:
+  receiver: team-X
+  routes:
+  - matchers: [a=1]
+    aggregation: pages
+    labels:
+      team: x
+`,
+			err: `route with aggregation "pages" must not set labels`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := Load(tc.in + common)
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			if len(cfg.Aggregations) > 0 {
+				require.Len(t, cfg.Aggregations, 1)
+				require.Equal(t, "pages", cfg.Aggregations[0].Name)
+				require.NotNil(t, cfg.Aggregations[0].GroupBy)
+			}
+		})
+	}
+}
+
 func TestGroupIntervalIsGreaterThanZero(t *testing.T) {
 	in := `
 route:

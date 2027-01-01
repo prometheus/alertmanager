@@ -68,21 +68,55 @@ type Route struct {
 	// bound to, shared with the routes of its aggregation with equal options.
 	slot *slot
 
+	// aggregationName is the name of the named aggregation the route
+	// references, if any.
+	aggregationName string
+
 	// aggregations lists those of the whole tree. Only the root route has
 	// them.
 	aggregations []*Aggregation
 }
 
-// NewRoute returns a new route.
-func NewRoute(cr *config.Route, parent *Route) *Route {
+// NewRoute returns the routing tree of the configured root route, with the
+// named aggregations its routes may reference.
+func NewRoute(cr *config.Route, aggregations []config.Aggregation) *Route {
+	named := make(map[string]RouteOpts, len(aggregations))
+	for i := range aggregations {
+		named[aggregations[i].Name] = aggregationOpts(&aggregations[i])
+	}
 	counter := 0
-	route := newRoute(cr, parent, &counter)
+	route := newRoute(cr, nil, &counter, named)
 	assignAggregations(route)
 	return route
 }
 
-func newRoute(cr *config.Route, parent *Route, counter *int) *Route {
-	// Create default and overwrite with configured settings.
+func newRoute(cr *config.Route, parent *Route, counter *int, named map[string]RouteOpts) *Route {
+	opts, ok := named[cr.Aggregation]
+	if !ok {
+		opts = routeOpts(cr, parent)
+	}
+
+	route := &Route{
+		parent:          parent,
+		RouteOpts:       opts,
+		Matchers:        cr.AllMatchers(),
+		Continue:        cr.Continue,
+		aggregationName: cr.Aggregation,
+	}
+
+	// Create child routes first (they get lower indices)
+	route.Routes = newRoutes(cr.Routes, route, counter, named)
+
+	// Assign index to this route after all children have been indexed
+	route.Idx = *counter
+	*counter++
+
+	return route
+}
+
+// routeOpts returns the options of a route: those of its parent, or the
+// defaults for the root, overwritten with the configured settings.
+func routeOpts(cr *config.Route, parent *Route) RouteOpts {
 	opts := DefaultRouteOpts
 	if parent != nil {
 		opts = parent.RouteOpts
@@ -123,33 +157,33 @@ func newRoute(cr *config.Route, parent *Route, counter *int) *Route {
 		opts.RepeatInterval = time.Duration(*cr.RepeatInterval)
 	}
 
-	matchers := cr.AllMatchers()
-
 	opts.MuteTimeIntervals = cr.MuteTimeIntervals
 	opts.ActiveTimeIntervals = cr.ActiveTimeIntervals
 
-	route := &Route{
-		parent:    parent,
-		RouteOpts: opts,
-		Matchers:  matchers,
-		Continue:  cr.Continue,
-	}
+	return opts
+}
 
-	// Create child routes first (they get lower indices)
-	route.Routes = newRoutes(cr.Routes, route, counter)
-
-	// Assign index to this route after all children have been indexed
-	route.Idx = *counter
-	*counter++
-
-	return route
+// aggregationOpts returns the options of a named aggregation: the defaults
+// overwritten with its configured settings (nothing is inherited).
+func aggregationOpts(agg *config.Aggregation) RouteOpts {
+	return routeOpts(&config.Route{
+		Receiver:            agg.Receiver,
+		GroupBy:             agg.GroupBy,
+		GroupByAll:          agg.GroupByAll,
+		GroupWait:           agg.GroupWait,
+		GroupInterval:       agg.GroupInterval,
+		RepeatInterval:      agg.RepeatInterval,
+		MuteTimeIntervals:   agg.MuteTimeIntervals,
+		ActiveTimeIntervals: agg.ActiveTimeIntervals,
+		Labels:              agg.Labels,
+	}, nil)
 }
 
 // newRoutes returns a slice of routes.
-func newRoutes(croutes []*config.Route, parent *Route, counter *int) []*Route {
+func newRoutes(croutes []*config.Route, parent *Route, counter *int, named map[string]RouteOpts) []*Route {
 	res := []*Route{}
 	for _, cr := range croutes {
-		res = append(res, newRoute(cr, parent, counter))
+		res = append(res, newRoute(cr, parent, counter, named))
 	}
 	return res
 }
@@ -231,15 +265,17 @@ func (r *Route) Walk(visit func(*Route)) {
 	}
 }
 
-// An Aggregation is the set of routes with the same key, receiver and
-// group_by, whose alerts are grouped and notified together. Together with the
-// group labels, its ID identifies an aggregation group and does not change with
-// the other routing options.
+// An Aggregation is a set of routes whose alerts are grouped and notified
+// together: the routes referencing the same named aggregation, or otherwise
+// the routes with the same key, receiver and group_by. Together with the group
+// labels, its ID identifies an aggregation group.
 type Aggregation struct {
-	ID       string   // hash of Key, Receiver and group_by
-	Key      string   // route key shared by Routes, prefix of their group keys
-	Receiver string   // receiver shared by Routes
-	Routes   []*Route `json:"-"` // routes feeding the aggregation, in Walk order
+	ID          string            // Name, or hash of Key, Receiver and group_by
+	Name        string            // configured name, empty for a derived aggregation
+	Key         string            // Name, or route key shared by Routes; prefix of group keys
+	Receiver    string            // receiver shared by Routes
+	MatcherSets []labels.Matchers // distinct matcher sets of Routes, in Walk order
+	Routes      []*Route          `json:"-"` // routes feeding the aggregation, in Walk order
 }
 
 // Aggregations returns the aggregations of the routing tree, in Walk order of
@@ -248,18 +284,25 @@ func (r *Route) Aggregations() []*Aggregation {
 	return r.aggregations
 }
 
-// An aggregationKey is what defines an aggregation and what its ID is hashed
-// from: the route key, receiver and group_by.
+// An aggregationKey is what defines an aggregation: its configured name, or the
+// route key, receiver and group_by.
 type aggregationKey struct {
-	key, receiver, groupBy string
+	name, key, receiver, groupBy string
 }
 
 func newAggregationKey(r *Route) aggregationKey {
+	if r.aggregationName != "" {
+		return aggregationKey{name: r.aggregationName}
+	}
 	return aggregationKey{key: r.Key(), receiver: r.RouteOpts.Receiver, groupBy: r.RouteOpts.groupByKey()}
 }
 
-// id hashes the fields, each terminated by 0xff (invalid UTF-8).
+// id returns the configured name, or hashes the other fields, each terminated
+// by 0xff (invalid UTF-8).
 func (k aggregationKey) id() string {
+	if k.name != "" {
+		return k.name
+	}
 	var h xxhash.Digest
 	h.Reset()
 	for _, s := range []string{k.key, k.receiver, k.groupBy} {
@@ -278,21 +321,34 @@ func assignAggregations(root *Route) {
 		k := newAggregationKey(r)
 		agg, ok := byKey[k]
 		if !ok {
-			agg = &Aggregation{ID: k.id(), Key: k.key, Receiver: k.receiver}
-			byKey[k] = agg
-			if root.parent == nil {
-				root.aggregations = append(root.aggregations, agg)
+			id := k.id()
+			key := k.key
+			if key == "" {
+				key = id
 			}
+			agg = &Aggregation{
+				ID:       id,
+				Name:     k.name,
+				Key:      key,
+				Receiver: r.RouteOpts.Receiver,
+			}
+			byKey[k] = agg
+			root.aggregations = append(root.aggregations, agg)
 		}
 		agg.Routes = append(agg.Routes, r)
+		if !slices.ContainsFunc(agg.MatcherSets, func(m labels.Matchers) bool {
+			return slices.EqualFunc(m, r.Matchers, func(x, y *labels.Matcher) bool {
+				return x.Type == y.Type && x.Name == y.Name && x.Value == y.Value
+			})
+		}) {
+			agg.MatcherSets = append(agg.MatcherSets, r.Matchers)
+		}
 		r.Aggregation = agg
 	})
 }
 
-// Warnings returns one warning per set of routes with the same key and
-// receiver whose options differ (#3817): groups with the same labels in such
-// routes share a group key and can suppress each other's notifications in the
-// notification log.
+// Warnings returns one warning per set of routes without a named aggregation
+// that share the same key and receiver but differ in their options (#3817).
 func (r *Route) Warnings() []string {
 	type routeKey struct {
 		key, receiver string
@@ -300,6 +356,9 @@ func (r *Route) Warnings() []string {
 	var order []routeKey
 	sets := map[routeKey][]*Route{}
 	r.Walk(func(rt *Route) {
+		if rt.aggregationName != "" {
+			return
+		}
 		rk := routeKey{rt.Key(), rt.RouteOpts.Receiver}
 		if _, ok := sets[rk]; !ok {
 			order = append(order, rk)
@@ -331,7 +390,7 @@ func (r *Route) Warnings() []string {
 			ids = append(ids, rt.ID())
 		}
 		warnings = append(warnings, fmt.Sprintf(
-			"routes %s and %s have the same matchers and receiver %q but differ in %s, so their alert groups have the same group key and share notification log entries: a notification sent for one of them can suppress the same notification for the other. Merge the routes or use distinct receivers",
+			"routes %s and %s have the same matchers and receiver %q but differ in %s, so their alert groups have the same group key and share notification log entries: a notification sent for one of them can suppress the same notification for the other. Merge the routes, or use named aggregations or distinct receivers",
 			strings.Join(ids[:len(ids)-1], ", "), ids[len(ids)-1], rk.receiver, strings.Join(names, ", "),
 		))
 	}

@@ -667,7 +667,11 @@ type AlertGroupInfo struct {
 	// matchers and receiver differ only in their timings, time intervals or
 	// labels. It is the same on all the members of a cluster with the same
 	// configuration, unlike group_uuid.
-	Aggregation   string `protobuf:"bytes,7,opt,name=aggregation,proto3" json:"aggregation,omitempty"`
+	Aggregation string `protobuf:"bytes,7,opt,name=aggregation,proto3" json:"aggregation,omitempty"`
+	// Matcher sets of the routes feeding the group's aggregation. When there is
+	// only one, matchers holds the same matchers; when a named aggregation has
+	// routes with different matchers, matchers is empty.
+	MatcherSets   []*MatcherSet `protobuf:"bytes,8,rep,name=matcher_sets,json=matcherSets,proto3" json:"matcher_sets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -749,6 +753,13 @@ func (x *AlertGroupInfo) GetAggregation() string {
 		return x.Aggregation
 	}
 	return ""
+}
+
+func (x *AlertGroupInfo) GetMatcherSets() []*MatcherSet {
+	if x != nil {
+		return x.MatcherSets
+	}
+	return nil
 }
 
 // AlertCreatedEvent is emitted when a new alert is inserted.
@@ -1668,7 +1679,7 @@ const file_events_v2_events_proto_rawDesc = "" +
 	"\vfingerprint\x18\x01 \x01(\x04R\vfingerprint\x12/\n" +
 	"\adetails\x18\x02 \x01(\v2\x10.events.v2.AlertH\x00R\adetails\x88\x01\x01B\n" +
 	"\n" +
-	"\b_details\"\xed\x02\n" +
+	"\b_details\"\xa7\x03\n" +
 	"\x0eAlertGroupInfo\x12\x1b\n" +
 	"\tgroup_key\x18\x01 \x01(\tR\bgroupKey\x12M\n" +
 	"\fgroup_labels\x18\x02 \x03(\v2*.events.v2.AlertGroupInfo.GroupLabelsEntryR\vgroupLabels\x12\x19\n" +
@@ -1677,7 +1688,8 @@ const file_events_v2_events_proto_rawDesc = "" +
 	"\bmatchers\x18\x05 \x03(\v2\x12.events.v2.MatcherR\bmatchers\x12\x1d\n" +
 	"\n" +
 	"group_uuid\x18\x06 \x01(\tR\tgroupUuid\x12 \n" +
-	"\vaggregation\x18\a \x01(\tR\vaggregation\x1a>\n" +
+	"\vaggregation\x18\a \x01(\tR\vaggregation\x128\n" +
+	"\fmatcher_sets\x18\b \x03(\v2\x15.events.v2.MatcherSetR\vmatcherSets\x1a>\n" +
 	"\x10GroupLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\";\n" +
@@ -1836,42 +1848,43 @@ var file_events_v2_events_proto_depIdxs = []int32{
 	6,  // 16: events.v2.GroupedAlert.details:type_name -> events.v2.Alert
 	25, // 17: events.v2.AlertGroupInfo.group_labels:type_name -> events.v2.AlertGroupInfo.GroupLabelsEntry
 	15, // 18: events.v2.AlertGroupInfo.matchers:type_name -> events.v2.Matcher
-	6,  // 19: events.v2.AlertCreatedEvent.alert:type_name -> events.v2.Alert
-	7,  // 20: events.v2.AlertResolvedEvent.alert:type_name -> events.v2.GroupedAlert
-	8,  // 21: events.v2.AlertResolvedEvent.group_info:type_name -> events.v2.AlertGroupInfo
-	7,  // 22: events.v2.AlertGroupedEvent.alert:type_name -> events.v2.GroupedAlert
-	8,  // 23: events.v2.AlertGroupedEvent.group_info:type_name -> events.v2.AlertGroupInfo
-	7,  // 24: events.v2.NotificationEvent.alerts:type_name -> events.v2.GroupedAlert
-	7,  // 25: events.v2.NotificationEvent.firing_alerts:type_name -> events.v2.GroupedAlert
-	7,  // 26: events.v2.NotificationEvent.resolved_alerts:type_name -> events.v2.GroupedAlert
-	7,  // 27: events.v2.NotificationEvent.muted_alerts:type_name -> events.v2.GroupedAlert
-	8,  // 28: events.v2.NotificationEvent.group_info:type_name -> events.v2.AlertGroupInfo
-	29, // 29: events.v2.NotificationEvent.repeat_interval:type_name -> google.protobuf.Duration
-	0,  // 30: events.v2.NotificationEvent.reason:type_name -> events.v2.NotifyReason
-	12, // 31: events.v2.NotificationEvent.integration:type_name -> events.v2.Integration
-	15, // 32: events.v2.Silence.matchers:type_name -> events.v2.Matcher
-	26, // 33: events.v2.Silence.annotations:type_name -> events.v2.Silence.AnnotationsEntry
-	28, // 34: events.v2.Silence.starts_at:type_name -> google.protobuf.Timestamp
-	28, // 35: events.v2.Silence.ends_at:type_name -> google.protobuf.Timestamp
-	28, // 36: events.v2.Silence.updated_at:type_name -> google.protobuf.Timestamp
-	16, // 37: events.v2.Silence.matcher_sets:type_name -> events.v2.MatcherSet
-	16, // 38: events.v2.Silence.receiver_matcher_sets:type_name -> events.v2.MatcherSet
-	1,  // 39: events.v2.Matcher.type:type_name -> events.v2.Matcher.Type
-	15, // 40: events.v2.MatcherSet.matchers:type_name -> events.v2.Matcher
-	14, // 41: events.v2.SilenceCreatedEvent.silence:type_name -> events.v2.Silence
-	14, // 42: events.v2.SilenceUpdatedEvent.silence:type_name -> events.v2.Silence
-	27, // 43: events.v2.MutedAlert.labels:type_name -> events.v2.MutedAlert.LabelsEntry
-	14, // 44: events.v2.SilenceMutedAlertEvent.silence:type_name -> events.v2.Silence
-	19, // 45: events.v2.SilenceMutedAlertEvent.muted_alert:type_name -> events.v2.MutedAlert
-	15, // 46: events.v2.InhibitRule.source_matchers:type_name -> events.v2.Matcher
-	15, // 47: events.v2.InhibitRule.target_matchers:type_name -> events.v2.Matcher
-	21, // 48: events.v2.InhibitionMutedAlertEvent.inhibit_rules:type_name -> events.v2.InhibitRule
-	19, // 49: events.v2.InhibitionMutedAlertEvent.muted_alert:type_name -> events.v2.MutedAlert
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	16, // 19: events.v2.AlertGroupInfo.matcher_sets:type_name -> events.v2.MatcherSet
+	6,  // 20: events.v2.AlertCreatedEvent.alert:type_name -> events.v2.Alert
+	7,  // 21: events.v2.AlertResolvedEvent.alert:type_name -> events.v2.GroupedAlert
+	8,  // 22: events.v2.AlertResolvedEvent.group_info:type_name -> events.v2.AlertGroupInfo
+	7,  // 23: events.v2.AlertGroupedEvent.alert:type_name -> events.v2.GroupedAlert
+	8,  // 24: events.v2.AlertGroupedEvent.group_info:type_name -> events.v2.AlertGroupInfo
+	7,  // 25: events.v2.NotificationEvent.alerts:type_name -> events.v2.GroupedAlert
+	7,  // 26: events.v2.NotificationEvent.firing_alerts:type_name -> events.v2.GroupedAlert
+	7,  // 27: events.v2.NotificationEvent.resolved_alerts:type_name -> events.v2.GroupedAlert
+	7,  // 28: events.v2.NotificationEvent.muted_alerts:type_name -> events.v2.GroupedAlert
+	8,  // 29: events.v2.NotificationEvent.group_info:type_name -> events.v2.AlertGroupInfo
+	29, // 30: events.v2.NotificationEvent.repeat_interval:type_name -> google.protobuf.Duration
+	0,  // 31: events.v2.NotificationEvent.reason:type_name -> events.v2.NotifyReason
+	12, // 32: events.v2.NotificationEvent.integration:type_name -> events.v2.Integration
+	15, // 33: events.v2.Silence.matchers:type_name -> events.v2.Matcher
+	26, // 34: events.v2.Silence.annotations:type_name -> events.v2.Silence.AnnotationsEntry
+	28, // 35: events.v2.Silence.starts_at:type_name -> google.protobuf.Timestamp
+	28, // 36: events.v2.Silence.ends_at:type_name -> google.protobuf.Timestamp
+	28, // 37: events.v2.Silence.updated_at:type_name -> google.protobuf.Timestamp
+	16, // 38: events.v2.Silence.matcher_sets:type_name -> events.v2.MatcherSet
+	16, // 39: events.v2.Silence.receiver_matcher_sets:type_name -> events.v2.MatcherSet
+	1,  // 40: events.v2.Matcher.type:type_name -> events.v2.Matcher.Type
+	15, // 41: events.v2.MatcherSet.matchers:type_name -> events.v2.Matcher
+	14, // 42: events.v2.SilenceCreatedEvent.silence:type_name -> events.v2.Silence
+	14, // 43: events.v2.SilenceUpdatedEvent.silence:type_name -> events.v2.Silence
+	27, // 44: events.v2.MutedAlert.labels:type_name -> events.v2.MutedAlert.LabelsEntry
+	14, // 45: events.v2.SilenceMutedAlertEvent.silence:type_name -> events.v2.Silence
+	19, // 46: events.v2.SilenceMutedAlertEvent.muted_alert:type_name -> events.v2.MutedAlert
+	15, // 47: events.v2.InhibitRule.source_matchers:type_name -> events.v2.Matcher
+	15, // 48: events.v2.InhibitRule.target_matchers:type_name -> events.v2.Matcher
+	21, // 49: events.v2.InhibitionMutedAlertEvent.inhibit_rules:type_name -> events.v2.InhibitRule
+	19, // 50: events.v2.InhibitionMutedAlertEvent.muted_alert:type_name -> events.v2.MutedAlert
+	51, // [51:51] is the sub-list for method output_type
+	51, // [51:51] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_events_v2_events_proto_init() }

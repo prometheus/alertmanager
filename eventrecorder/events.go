@@ -126,11 +126,25 @@ type Notification struct {
 }
 
 // NewAlertGroup snapshots aggregation-group metadata.
-func NewAlertGroup(groupKey string, groupLabels model.LabelSet, groupID, receiverName string, matchers labels.Matchers, groupUUID, aggregation string) AlertGroup {
+func NewAlertGroup(groupKey string, groupLabels model.LabelSet, groupID, receiverName string, matcherSets []labels.Matchers, groupUUID, aggregation string) AlertGroup {
+	var (
+		sets     []*events.MatcherSet
+		matchers []*events.Matcher
+	)
+	if len(matcherSets) == 1 {
+		if matchers = matchersToEvents(matcherSets[0]); len(matchers) > 0 {
+			sets = []*events.MatcherSet{{Matchers: matchers}}
+		}
+	} else {
+		sets = make([]*events.MatcherSet, len(matcherSets))
+		for i, ms := range matcherSets {
+			sets[i] = &events.MatcherSet{Matchers: matchersToEvents(ms)}
+		}
+	}
 	return AlertGroup{message: &events.AlertGroupInfo{
 		GroupKey: groupKey, GroupLabels: labelSetMap(groupLabels), GroupId: groupID,
-		ReceiverName: receiverName, Matchers: matchersToEvents(matchers), GroupUuid: groupUUID,
-		Aggregation: aggregation,
+		ReceiverName: receiverName, Matchers: matchers, GroupUuid: groupUUID,
+		Aggregation: aggregation, MatcherSets: sets,
 	}}
 }
 

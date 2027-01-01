@@ -79,7 +79,7 @@ func (c *routingShow) routingTestAction(ctx context.Context, _ *kingpin.ParseCon
 		return err
 	}
 
-	mainRoute := dispatch.NewRoute(cfg.Route, nil)
+	mainRoute := dispatch.NewRoute(cfg.Route, cfg.Aggregations)
 
 	// Parse labels to LabelSet.
 	ls := make(models.LabelSet, len(c.labels))

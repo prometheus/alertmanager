@@ -54,7 +54,7 @@ func TestRoutingTest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to load test configuration: %v", err)
 		}
-		mainRoute := dispatch.NewRoute(cfg.Route, nil)
+		mainRoute := dispatch.NewRoute(cfg.Route, cfg.Aggregations)
 		err = checkResolvedReceivers(mainRoute, test.alert, test.expectedReceivers)
 		if err != nil {
 			t.Fatalf("%v", err)
@@ -68,21 +68,30 @@ func TestRouteTreeSlugShowsAggregation(t *testing.T) {
 receivers:
 - name: default
 - name: team
+aggregations:
+- name: pages
+  receiver: team
+  group_by: [alertname]
 route:
   receiver: default
   routes:
   - matchers: [service=api]
     receiver: team
     group_by: [alertname]
+  - matchers: [service=db]
+    aggregation: pages
 `)
 	if err != nil {
 		t.Fatalf("failed to load test configuration: %v", err)
 	}
-	root := dispatch.NewRoute(cfg.Route, nil)
+	root := dispatch.NewRoute(cfg.Route, cfg.Aggregations)
 	if got, want := getRouteTreeSlug(root, true, true), "default-route  receiver: default  aggregation: "+root.Aggregation.ID; got != want {
 		t.Fatalf("unexpected slug for the root route: got %q, want %q", got, want)
 	}
 	if got, want := getRouteTreeSlug(root.Routes[0], true, true), `{service="api"}  receiver: team  aggregation: `+root.Routes[0].Aggregation.ID; got != want {
 		t.Fatalf("unexpected slug for the child route: got %q, want %q", got, want)
+	}
+	if got, want := getRouteTreeSlug(root.Routes[1], true, true), `{service="db"}  receiver: team  aggregation: pages`; got != want {
+		t.Fatalf("unexpected slug for the aggregation route: got %q, want %q", got, want)
 	}
 }

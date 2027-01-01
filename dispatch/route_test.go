@@ -25,6 +25,7 @@ import (
 	"go.yaml.in/yaml/v2"
 
 	"github.com/prometheus/alertmanager/config"
+	"github.com/prometheus/alertmanager/pkg/labels"
 )
 
 func TestRouteMatch(t *testing.T) {
@@ -1140,10 +1141,10 @@ routes:
 - matchers: [team=b]
   receiver: 'team-b'
   routes:
-  - matchers: [env=prod]
-  - matchers: [env=prod]
+  - matchers: [env=~"prod.*"]
+  - matchers: [env=~"prod.*"]
     group_wait: 1m
-  - matchers: [env=prod]
+  - matchers: [env=~"prod.*"]
     group_by: [alertname, env]
 - matchers: [team=c]
   receiver: 'team-b'
@@ -1171,12 +1172,14 @@ routes:
 	// Identical siblings share one aggregation.
 	require.Same(t, tree.Routes[0].Aggregation, tree.Routes[1].Aggregation)
 	require.Equal(t, []*Route{tree.Routes[0], tree.Routes[1]}, tree.Routes[0].Aggregation.Routes)
+	require.Equal(t, []labels.Matchers{tree.Routes[0].Matchers}, tree.Routes[0].Aggregation.MatcherSets)
 
 	// Siblings with the same key, receiver and group_by but different timings
 	// share the aggregation.
 	b := tree.Routes[2]
 	require.Equal(t, b.Routes[0].Key(), b.Routes[1].Key())
 	require.Same(t, b.Routes[0].Aggregation, b.Routes[1].Aggregation)
+	require.Equal(t, []labels.Matchers{b.Routes[0].Matchers}, b.Routes[0].Aggregation.MatcherSets)
 
 	// A different group_by makes a different aggregation.
 	require.NotSame(t, b.Routes[0].Aggregation, b.Routes[2].Aggregation)
@@ -1192,11 +1195,6 @@ routes:
 
 	// Only the root knows the aggregations.
 	require.Nil(t, b.Aggregations())
-
-	// A subtree constructed with a parent still binds its routes.
-	sub := NewRoute(&config.Route{Receiver: "team-b"}, tree)
-	require.NotNil(t, sub.Aggregation)
-	require.Nil(t, sub.Aggregations())
 
 	// Route and Aggregation marshal to JSON without cycling through Routes.
 	_, err := json.Marshal(tree)
@@ -1216,7 +1214,9 @@ func TestAggregationID(t *testing.T) {
 			Labels:              model.LabelSet{"x": "1", "y": "2"},
 		}
 	}
-	id := func(o RouteOpts) string { return aggregationKey{"{}", o.Receiver, o.groupByKey()}.id() }
+	id := func(o RouteOpts) string {
+		return aggregationKey{key: "{}", receiver: o.Receiver, groupBy: o.groupByKey()}.id()
+	}
 	ref := id(base())
 	// The ID is exposed in the API, webhooks and events; do not change the hash.
 	require.Equal(t, "9e31fa06d017b797", ref)
@@ -1240,7 +1240,7 @@ func TestAggregationID(t *testing.T) {
 		require.NotEqual(t, ref, id(o), name)
 	}
 	o := base()
-	require.NotEqual(t, ref, aggregationKey{`{}/{a="1"}`, o.Receiver, o.groupByKey()}.id())
+	require.NotEqual(t, ref, aggregationKey{key: `{}/{a="1"}`, receiver: o.Receiver, groupBy: o.groupByKey()}.id())
 
 	// The other options do not.
 	others := map[string]func(o *RouteOpts){
@@ -1285,7 +1285,7 @@ func TestRouteWarnings(t *testing.T) {
 			t.Parallel()
 			conf, err := config.Load(tc.Config + cases.Receivers)
 			require.NoError(t, err)
-			tree := NewRoute(conf.Route, nil)
+			tree := NewRoute(conf.Route, conf.Aggregations)
 
 			warnings := tree.Warnings()
 			if tc.Warning == "" {
@@ -1295,15 +1295,15 @@ func TestRouteWarnings(t *testing.T) {
 				require.Contains(t, warnings[0], tc.Warning)
 			}
 
-			// Routes with the same key and receiver share a slot exactly when
-			// no option differs.
+			// Routes whose groups share a key prefix and receiver share a slot
+			// exactly when no option differs.
 			d := &Dispatcher{route: tree}
 			d.assignSlots()
 			var routes []*Route
 			tree.Walk(func(r *Route) { routes = append(routes, r) })
 			for i, a := range routes {
 				for _, b := range routes[i+1:] {
-					if a.Key() != b.Key() || a.RouteOpts.Receiver != b.RouteOpts.Receiver {
+					if a.Aggregation.Key != b.Aggregation.Key || a.RouteOpts.Receiver != b.RouteOpts.Receiver {
 						continue
 					}
 					require.Equal(t, len(differingOptions(&a.RouteOpts, &b.RouteOpts)) == 0, a.slot == b.slot, "%s and %s", a.ID(), b.ID())
@@ -1311,4 +1311,90 @@ func TestRouteWarnings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNamedAggregations(t *testing.T) {
+	conf, err := config.Load(`
+receivers:
+- name: default
+- name: pages
+- name: tickets
+time_intervals:
+- name: weekends
+  time_intervals:
+  - weekdays: ['saturday', 'sunday']
+aggregations:
+- name: pages
+  receiver: pages
+  group_by: [alertname]
+  mute_time_intervals: [weekends]
+  labels:
+    team: x
+route:
+  receiver: default
+  group_by: [service]
+  group_wait: 1s
+  routes:
+  - matchers: [team=a]
+    aggregation: pages
+    continue: true
+    routes:
+    - matchers: [severity=low]
+      receiver: tickets
+  - matchers: [team=b]
+    aggregation: pages
+  - matchers: [team=c]
+    receiver: pages
+    group_by: [alertname]
+  - matchers: [team=d]
+    aggregation: team-d
+    group_wait: 5s
+`)
+	require.NoError(t, err)
+	tree := NewRoute(conf.Route, conf.Aggregations)
+	a, b, c, dRoute := tree.Routes[0], tree.Routes[1], tree.Routes[2], tree.Routes[3]
+
+	// Routes with different keys referencing the same name feed one aggregation.
+	require.Same(t, a.Aggregation, b.Aggregation)
+	agg := a.Aggregation
+	require.Equal(t, "pages", agg.ID)
+	require.Equal(t, "pages", agg.Name)
+	require.Equal(t, "pages", agg.Key)
+	require.Equal(t, []*Route{a, b}, agg.Routes)
+	require.Equal(t, []labels.Matchers{a.Matchers, b.Matchers}, agg.MatcherSets)
+
+	// The options come from the aggregation, not from the parent route.
+	require.Equal(t, "pages", a.RouteOpts.Receiver)
+	require.Equal(t, map[model.LabelName]struct{}{"alertname": {}}, a.RouteOpts.GroupBy)
+	require.Equal(t, DefaultRouteOpts.GroupWait, a.RouteOpts.GroupWait, "the root's group_wait is not inherited")
+	require.Equal(t, []string{"weekends"}, a.RouteOpts.MuteTimeIntervals)
+	require.Equal(t, model.LabelSet{"team": "x"}, a.RouteOpts.Labels)
+	require.Equal(t, "pages", agg.Receiver)
+	d := &Dispatcher{route: tree}
+	d.assignSlots()
+	require.Equal(t, a.RouteOpts, a.slot.opts)
+	require.Same(t, a.slot, b.slot, "routes of a named aggregation share a slot whatever their matchers")
+
+	// A route without a name gets a derived aggregation of its own.
+	require.NotSame(t, agg, c.Aggregation)
+	require.Empty(t, c.Aggregation.Name)
+	require.Equal(t, c.Key(), c.Aggregation.Key)
+
+	// Children inherit the options of the aggregation and may override them.
+	low := a.Routes[0]
+	require.Equal(t, "tickets", low.RouteOpts.Receiver)
+	require.Equal(t, a.RouteOpts.GroupBy, low.RouteOpts.GroupBy)
+	require.Equal(t, a.RouteOpts.Labels, low.RouteOpts.Labels)
+	require.Empty(t, low.Aggregation.Name)
+	require.Equal(t, low.Key(), low.Aggregation.Key)
+
+	// A single route with an implicit aggregation name keeps its inherited and
+	// inline options while using the name as its aggregation ID and key.
+	require.Equal(t, "team-d", dRoute.Aggregation.ID)
+	require.Equal(t, "team-d", dRoute.Aggregation.Name)
+	require.Equal(t, "team-d", dRoute.Aggregation.Key)
+	require.Equal(t, []labels.Matchers{dRoute.Matchers}, dRoute.Aggregation.MatcherSets)
+	require.Equal(t, "default", dRoute.RouteOpts.Receiver)
+	require.Equal(t, map[model.LabelName]struct{}{"service": {}}, dRoute.RouteOpts.GroupBy)
+	require.Equal(t, 5*time.Second, dRoute.RouteOpts.GroupWait)
 }

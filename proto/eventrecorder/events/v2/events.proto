@@ -71,6 +71,10 @@ message AlertGroupInfo {
   // labels. It is the same on all the members of a cluster with the same
   // configuration, unlike group_uuid.
   string aggregation = 7;
+  // Matcher sets of the routes feeding the group's aggregation. When there is
+  // only one, matchers holds the same matchers; when a named aggregation has
+  // routes with different matchers, matchers is empty.
+  repeated MatcherSet matcher_sets = 8;
 }
 
 // AlertCreatedEvent is emitted when a new alert is inserted.
