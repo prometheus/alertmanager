@@ -274,7 +274,7 @@ type Aggregation struct {
 	Name        string            // configured name, empty for a derived aggregation
 	Key         string            // Name, or route key shared by Routes; prefix of group keys
 	Receiver    string            // receiver shared by Routes
-	MatcherSets []labels.Matchers // distinct non-empty matcher sets of Routes, in Walk order
+	MatcherSets []labels.Matchers // distinct matcher sets of Routes, in Walk order
 	Routes      []*Route          `json:"-"` // routes feeding the aggregation, in Walk order
 }
 
@@ -336,7 +336,7 @@ func assignAggregations(root *Route) {
 			root.aggregations = append(root.aggregations, agg)
 		}
 		agg.Routes = append(agg.Routes, r)
-		if len(r.Matchers) > 0 && !slices.ContainsFunc(agg.MatcherSets, func(m labels.Matchers) bool {
+		if !slices.ContainsFunc(agg.MatcherSets, func(m labels.Matchers) bool {
 			return slices.EqualFunc(m, r.Matchers, func(x, y *labels.Matcher) bool {
 				return x.Type == y.Type && x.Name == y.Name && x.Value == y.Value
 			})

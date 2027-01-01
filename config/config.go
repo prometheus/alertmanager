@@ -619,6 +619,9 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 	aggregations := map[string]*Aggregation{}
 	for i := range c.Aggregations {
 		agg := &c.Aggregations[i]
+		if agg.Name == "" {
+			return errors.New("missing name in aggregation")
+		}
 		if _, ok := aggregations[agg.Name]; ok {
 			return fmt.Errorf("aggregation %q is not unique", agg.Name)
 		}

@@ -728,6 +728,16 @@ route:
 			err: "missing name in aggregation",
 		},
 		{
+			name: "null aggregation",
+			in: `
+aggregations:
+- null
+route:
+  receiver: team-X
+`,
+			err: "missing name in aggregation",
+		},
+		{
 			name: "missing receiver",
 			in: `
 aggregations:

@@ -239,4 +239,10 @@ func TestNewAlertGroupAggregation(t *testing.T) {
 	require.Len(t, multi.message.GetMatcherSets(), 2)
 	require.Equal(t, `service="api"`, multi.message.GetMatcherSets()[0].GetMatchers()[0].GetRendered())
 	require.Equal(t, `service="db"`, multi.message.GetMatcherSets()[1].GetMatchers()[0].GetRendered())
+
+	withRoot := NewAlertGroup("key", nil, "id", "receiver", []labels.Matchers{nil, {db}}, "uuid", "pages")
+	require.Empty(t, withRoot.message.GetMatchers())
+	require.Len(t, withRoot.message.GetMatcherSets(), 2)
+	require.Empty(t, withRoot.message.GetMatcherSets()[0].GetMatchers())
+	require.Equal(t, `service="db"`, withRoot.message.GetMatcherSets()[1].GetMatchers()[0].GetRendered())
 }

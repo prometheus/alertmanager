@@ -72,4 +72,6 @@ receivers:
 	)
 
 	at.Run()
+
+	t.Log(co.Check())
 }
