@@ -637,7 +637,7 @@ func (t *Template) Data(recv string, groupLabels, routeLabels model.LabelSet, no
 				break
 			}
 			for ln, lv := range commonLabels {
-				if a.Labels[ln] != lv {
+				if value, ok := a.Labels[ln]; !ok || value != lv {
 					delete(commonLabels, ln)
 				}
 			}
