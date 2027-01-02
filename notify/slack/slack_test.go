@@ -360,6 +360,40 @@ func TestSlackMessageField(t *testing.T) {
 	}
 }
 
+func TestSlackTemplateError(t *testing.T) {
+	// A field whose template fails to execute must abort the notification with
+	// an error rather than silently posting a partial payload and reporting
+	// success.
+	var called bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+		// Plaintext "ok" is a successful webhook response, so without the fix
+		// Notify would report success despite the template having failed.
+		w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	u, _ := url.Parse(server.URL)
+	conf := &SlackConfig{
+		APIURL:      &amcommoncfg.SecretURL{URL: u},
+		MessageText: `{{ template "does.not.exist" . }}`,
+		Channel:     "#test-channel",
+		HTTPConfig:  &commoncfg.HTTPClientConfig{},
+	}
+
+	tmpl, err := template.FromGlobs([]string{})
+	require.NoError(t, err)
+	tmpl.ExternalURL = u
+
+	notifier, err := New(conf, tmpl, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	ctx := notify.WithGroupKey(context.Background(), "test-group-key")
+	require.Error(t, notifier.Notify(ctx).Err())
+	require.False(t, called, "no request should be sent when a field template fails")
+}
+
 func TestNotifier_Notify_RetryAfterDelay(t *testing.T) {
 	apiurl, _ := url.Parse("https://slack.com/post.Message")
 	notifier, err := New(

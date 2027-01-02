@@ -168,6 +168,14 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 		Attachments: []attachment{*att},
 	}
 
+	// TmplText accumulates the first error from any of the field templates
+	// above and returns an empty string afterwards, so checking it here catches
+	// a failure in any templated field (including the channel rendered below).
+	channel := tmplText(n.conf.Channel)
+	if err != nil {
+		return notify.Unrecoverable(fmt.Errorf("templating error: %w", err), notify.TemplateErrorReason)
+	}
+
 	// If a notification for this alert group has already been sent, `update_message`
 	// edits the initial message instead of sending a new one and `post_updates_to_thread`
 	// posts the notification as a reply in the initial message's thread.
@@ -187,7 +195,7 @@ func (n *Notifier) Notify(ctx context.Context, as ...*alert.Alert) notify.Notify
 	}
 
 	if threadTs == "" || channelId == "" {
-		return n.postRequest(ctx, u, &request{message: msg, Channel: tmplText(n.conf.Channel)}, store)
+		return n.postRequest(ctx, u, &request{message: msg, Channel: channel}, store)
 	}
 
 	// Requests targeting the initial message get no store, so its identifiers are never overwritten.
