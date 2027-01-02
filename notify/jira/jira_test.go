@@ -293,6 +293,132 @@ func TestPrepareSearchRequest(t *testing.T) {
 			expectedURLPath: "/rest/api/2",
 		},
 		{
+			title: "auto API type with atlassian.net url and port",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "example.atlassian.net:443",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://example.atlassian.net:443/rest/api/3/search/jql",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
+			title: "auto API type with uppercase atlassian.net url",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "EXAMPLE.ATLASSIAN.NET",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://EXAMPLE.ATLASSIAN.NET/rest/api/3/search/jql",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
+			title: "auto API type with trailing dot atlassian.net url",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "example.atlassian.net.",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://example.atlassian.net./rest/api/3/search/jql",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
+			title: "auto API type with bare atlassian.net url",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "atlassian.net",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://atlassian.net/rest/api/3/search/jql",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
+			title: "auto API type with non-subdomain atlassian.net suffix",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "not-atlassian.net",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://not-atlassian.net/rest/api/2/search",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
+			title: "auto API type with double trailing dot atlassian.net url",
+			cfg: &JiraConfig{
+				APIType: "auto",
+				APIURL: &amcommoncfg.URL{
+					URL: &url.URL{
+						Scheme: "https",
+						Host:   "example.atlassian.net..",
+						Path:   "/rest/api/2",
+					},
+				},
+			},
+			jql: "project=TEST and labels=\"ALERT{123}\"",
+			expectedBody: issueSearch{
+				JQL:        "project=TEST and labels=\"ALERT{123}\"",
+				MaxResults: 2,
+				Fields:     []string{"status"},
+			},
+			expectedURL:     "https://example.atlassian.net../rest/api/2/search",
+			expectedURLPath: "/rest/api/2",
+		},
+		{
 			title: "datacenter API type",
 			cfg: &JiraConfig{
 				APIType: "datacenter",

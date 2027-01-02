@@ -297,9 +297,10 @@ func (n *Notifier) searchExistingIssue(ctx context.Context, logger *slog.Logger,
 //
 // Selection logic:
 //   - If APIType is "datacenter", always use the v2 /search endpoint.
-//   - If APIType is "cloud", or if APIType is "auto" and the host ends with
-//     "atlassian.net", use the v3 /search/jql endpoint.
-//   - Otherwise (APIType is "auto" without an atlassian.net host),
+//   - If APIType is "cloud", or if APIType is "auto" and the hostname is
+//     "atlassian.net" or a subdomain of it (case-insensitive, ignoring any
+//     port and a single trailing dot), use the v3 /search/jql endpoint.
+//   - Otherwise (APIType is "auto" without an atlassian.net hostname),
 //     use the v2 /search endpoint.
 func (n *Notifier) prepareSearchRequest(jql string) (issueSearch, string) {
 	requestBody := issueSearch{
@@ -313,7 +314,9 @@ func (n *Notifier) prepareSearchRequest(jql string) (issueSearch, string) {
 		return requestBody, searchPath
 	}
 
-	if n.conf.APIType == "cloud" || n.conf.APIType == "auto" && strings.HasSuffix(n.conf.APIURL.Host, "atlassian.net") {
+	hostname := strings.TrimSuffix(strings.ToLower(n.conf.APIURL.Hostname()), ".")
+	isAtlassianCloud := hostname == "atlassian.net" || strings.HasSuffix(hostname, ".atlassian.net")
+	if n.conf.APIType == "cloud" || n.conf.APIType == "auto" && isAtlassianCloud {
 		searchPath := strings.Replace(n.conf.APIURL.JoinPath("/search/jql").String(), "/rest/api/2/", "/rest/api/3/", 1)
 		return requestBody, searchPath
 	}
