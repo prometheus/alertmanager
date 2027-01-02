@@ -343,6 +343,12 @@ func (r *YearRange) UnmarshalYAML(unmarshal func(any) error) error {
 	if err := stringableRangeFromString(str, r); err != nil {
 		return err
 	}
+	if r.Begin < 1 {
+		return fmt.Errorf("%d is not a valid year: out of range", r.Begin)
+	}
+	if r.End < 1 {
+		return fmt.Errorf("%d is not a valid year: out of range", r.End)
+	}
 	if r.Begin > r.End {
 		return fmt.Errorf("end year %d is before start year %d", r.End, r.Begin)
 	}

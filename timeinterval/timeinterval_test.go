@@ -636,6 +636,33 @@ var yamlUnmarshalTestCases = []struct {
 		expectError: true,
 		err:         "end year 2020 is before start year 2022",
 	},
+	{
+		// Negative start year.
+		in: `
+---
+- years: ['-5:10']
+`,
+		expectError: true,
+		err:         "-5 is not a valid year: out of range",
+	},
+	{
+		// Zero years.
+		in: `
+---
+- years: ['0:0']
+`,
+		expectError: true,
+		err:         "0 is not a valid year: out of range",
+	},
+	{
+		// Negative start and end years.
+		in: `
+---
+- years: ['-100:-50']
+`,
+		expectError: true,
+		err:         "-100 is not a valid year: out of range",
+	},
 }
 
 func TestYamlUnmarshal(t *testing.T) {
